@@ -18,5 +18,5 @@ Usage measureTree(pid_t root);
 Usage measureSelf();
 QVariantMap toMap(const Usage &u);
 qint64 gpuBytesFor(const QList<pid_t> &pids); // NVIDIA (NVML) or DRM fdinfo; -1 if unknown
-QVariantMap gpuDevice();                       // whole-card {used, total} in bytes (NVIDIA), empty if unknown
+QVariantMap gpuDevice();                       // whole-card {used, total} in bytes (NVIDIA, AMD), empty if unknown
 }

@@ -7,6 +7,7 @@ extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/hwcontext.h>
+#include <libavutil/hwcontext_vulkan.h>
 #include <libavutil/frame.h>
 #include <libavutil/imgutils.h>
 #include <libavutil/pixdesc.h>
@@ -86,10 +87,15 @@ constexpr double kSkipBehind = 0.25;
 
 } // namespace
 
-// Mural: picks the Vulkan (GPU) output when the decoder offers it, else the first software one.
-enum AVPixelFormat PickFormat(AVCodecContext*, const enum AVPixelFormat* fmts) {
+// Mural: picks the GPU output of the attached device (Vulkan Video or VA-API) when the decoder
+// offers it, else the first software one.
+enum AVPixelFormat PickFormat(AVCodecContext* ctx, const enum AVPixelFormat* fmts) {
+    AVPixelFormat want = AV_PIX_FMT_VULKAN;
+    if (ctx && ctx->hw_device_ctx &&
+        reinterpret_cast<AVHWDeviceContext*>(ctx->hw_device_ctx->data)->type == AV_HWDEVICE_TYPE_VAAPI)
+        want = AV_PIX_FMT_VAAPI;
     for (const enum AVPixelFormat* p = fmts; *p != AV_PIX_FMT_NONE; p++)
-        if (*p == AV_PIX_FMT_VULKAN) return *p;
+        if (*p == want) return *p;
     for (const enum AVPixelFormat* p = fmts; *p != AV_PIX_FMT_NONE; p++) {
         const AVPixFmtDescriptor* d = av_pix_fmt_desc_get(*p);
         if (d && ! (d->flags & AV_PIX_FMT_FLAG_HWACCEL)) return *p;
@@ -98,6 +104,39 @@ enum AVPixelFormat PickFormat(AVCodecContext*, const enum AVPixelFormat* fmts) {
 }
 
 void NoFree(void*, uint8_t*) {}
+
+// Mural: video wallpapers (mural-scene --video) insist on the GPU decoder they asked for; video
+// textures inside scenes may fall back to software.
+bool StrictHardware() {
+    return std::getenv("MURAL_VIDEO_EXIT_ON_FAIL") != nullptr &&
+           std::getenv("MURAL_VIDEO_INTEROP_TEST") == nullptr;
+}
+
+// Mural: does this codec decode on `type` through a device context?
+bool CodecHasHw(const AVCodec* codec, AVHWDeviceType type) {
+    for (int i = 0;; i++) {
+        const AVCodecHWConfig* c = avcodec_get_hw_config(codec, i);
+        if (! c) return false;
+        if (c->device_type == type && (c->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX)) return true;
+    }
+}
+
+// Mural: a Vulkan device of FFmpeg's own, kept only if it has a video decode queue (AMD/Intel
+// drivers without Vulkan Video would otherwise end in software decoding).
+bool CreateVulkanVideoDevice(AVBufferRef** out) {
+    if (av_hwdevice_ctx_create(out, AV_HWDEVICE_TYPE_VULKAN, nullptr, nullptr, 0) < 0) return false;
+    bool decode = false;
+#if LIBAVUTIL_VERSION_INT >= AV_VERSION_INT(59, 34, 100)
+    const auto* hw = static_cast<const AVVulkanDeviceContext*>(
+        reinterpret_cast<AVHWDeviceContext*>((*out)->data)->hwctx);
+    for (int i = 0; i < hw->nb_qf; i++)
+        if (hw->qf[i].flags & VK_QUEUE_VIDEO_DECODE_BIT_KHR) decode = true;
+#else
+    decode = true; // older FFmpeg: let the decoder find out
+#endif
+    if (! decode) av_buffer_unref(out);
+    return decode;
+}
 
 struct VideoDecoder::Impl {
     VideoDecoder::Options opts;
@@ -108,7 +147,8 @@ struct VideoDecoder::Impl {
     AVFrame*              nv12 { nullptr };      // software NV12 picture before upload
     std::vector<AVFrame*> gpu_slots;
     bool                  gpu_decoded { false };
-    bool                  gpu_wanted { false }; // Vulkan Video requested on the shared device
+    const char*           hw_name { nullptr }; // GPU decoder attached ("Vulkan Video", "VA-API")
+    bool                  first_checked { false };
     AVFrame*              sw { nullptr }; // GPU frames downloaded here when not NV12
     i32                   slot_w { 0 };
     i32                   slot_h { 0 };
@@ -247,10 +287,6 @@ struct VideoDecoder::Impl {
 
     bool convertNv12(std::uint8_t* dst) {
         const int w = width, h = height, ch = (h + 1) / 2, cw = 2 * ((w + 1) / 2);
-        if (! logged_mode) {
-            logged_mode = true;
-            LOG_INFO("video: decoding %s", frame->hw_frames_ctx ? "on the GPU (Vulkan Video)" : "in software");
-        }
         const AVFrame* src = frame;
         if (frame->hw_frames_ctx) {
             const auto* hwfc = reinterpret_cast<const AVHWFramesContext*>(frame->hw_frames_ctx->data);
@@ -315,13 +351,6 @@ struct VideoDecoder::Impl {
         }
         if (! logged_mode) {
             logged_mode = true;
-            if (gpu_wanted && ! frame->hw_frames_ctx &&
-                std::getenv("MURAL_VIDEO_INTEROP_TEST") == nullptr) {
-                // FFmpeg could not start Vulkan Video on the renderer's device; software
-                // decoding a wallpaper-size video would cost far more than a second device
-                LOG_ERROR("video: Vulkan Video did not start on the renderer's device");
-                return false;
-            }
             LOG_INFO("video: decoding %s, uploading frames to the GPU",
                      frame->hw_frames_ctx ? "on the GPU (not NV12)" : "in software");
         }
@@ -409,6 +438,20 @@ struct VideoDecoder::Impl {
                 failed = true;
                 return;
             }
+            if (! first_checked) {
+                first_checked = true;
+                if (hw_name && ! frame->hw_frames_ctx && StrictHardware()) {
+                    // The GPU decoder did not start (FFmpeg fell back to software). A video
+                    // wallpaper then fails, so Mural can try the next way (separate device, mpv)
+                    // instead of decoding a wallpaper-size video on one CPU thread.
+                    LOG_ERROR("video: %s did not start for this video", hw_name);
+                    failed = true;
+                    return;
+                }
+                if (! gpu_dev)
+                    LOG_INFO("video: decoding %s%s", frame->hw_frames_ctx ? "on the GPU, " : "in software",
+                             frame->hw_frames_ctx ? (hw_name ? hw_name : "") : "");
+            }
             if (looped) {
                 if (loop_end <= 0.0) loop_end = nominal_frame;
                 loop_base += loop_end;
@@ -486,7 +529,10 @@ std::string VideoDecoder::Description() const {
                   m->width,
                   m->height,
                   m->fmt->iformat ? m->fmt->iformat->name : "?",
-                  m->hw_dev ? ", GPU decoding requested" : ", software decoding");
+                  m->hw_dev ? (m->hw_name && std::string(m->hw_name) == "VA-API"
+                                   ? ", GPU decoding requested (VA-API)"
+                                   : ", GPU decoding requested (Vulkan Video)")
+                            : ", software decoding");
     return buf;
 }
 
@@ -572,30 +618,33 @@ std::unique_ptr<VideoDecoder> VideoDecoder::Open(std::shared_ptr<fs::IBinaryStre
         if (! d.gpu_dev) return fail("out of memory");
     }
     if (opts.hardware) {
-        // Mural: Vulkan Video, when this codec supports it and the driver offers it
-        bool can = false;
-        for (int i = 0;; i++) {
-            const AVCodecHWConfig* c = avcodec_get_hw_config(codec, i);
-            if (! c) break;
-            if (c->device_type == AV_HWDEVICE_TYPE_VULKAN &&
-                (c->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX))
-                can = true;
-        }
+        // Mural: Vulkan Video when this codec supports it and the driver offers it, else VA-API
+        // (AMD/Intel drivers without Vulkan Video), else software
+        const bool can    = CodecHasHw(codec, AV_HWDEVICE_TYPE_VULKAN);
+        const bool can_va = CodecHasHw(codec, AV_HWDEVICE_TYPE_VAAPI);
         if (can && d.gpu_dev) {
             // Mural: decode on the renderer's own device; frames never leave the GPU
             d.hw_dev               = av_buffer_ref(d.gpu_dev);
-            d.gpu_wanted           = true;
+            d.hw_name              = "Vulkan Video";
             d.codec->hw_device_ctx = av_buffer_ref(d.hw_dev);
             d.codec->get_format    = PickFormat;
             d.codec->thread_count  = 1;
         } else if (d.gpu_dev) {
             LOG_INFO("video: no Vulkan video decoding for %s, decoding in software", codec->name);
-        } else if (can && av_hwdevice_ctx_create(&d.hw_dev, AV_HWDEVICE_TYPE_VULKAN, nullptr, nullptr, 0) >= 0) {
+        } else if (can && CreateVulkanVideoDevice(&d.hw_dev)) {
+            d.hw_name              = "Vulkan Video";
+            d.codec->hw_device_ctx = av_buffer_ref(d.hw_dev);
+            d.codec->get_format    = PickFormat;
+            d.codec->thread_count  = 1;
+        } else if (can_va &&
+                   av_hwdevice_ctx_create(&d.hw_dev, AV_HWDEVICE_TYPE_VAAPI, nullptr, nullptr, 0) >= 0) {
+            d.hw_name              = "VA-API";
             d.codec->hw_device_ctx = av_buffer_ref(d.hw_dev);
             d.codec->get_format    = PickFormat;
             d.codec->thread_count  = 1;
         } else {
-            LOG_INFO("video: no Vulkan video decoding for %s here, decoding in software", codec->name);
+            LOG_INFO("video: no GPU video decoding for %s here (no Vulkan Video or VA-API), decoding in software",
+                     codec->name);
         }
     }
     if (int r = avcodec_open2(d.codec, codec, nullptr); r < 0) {
@@ -604,9 +653,9 @@ std::unique_ptr<VideoDecoder> VideoDecoder::Open(std::shared_ptr<fs::IBinaryStre
         LOG_INFO("video: GPU decoder would not open (%s), decoding in software", AvError(r).c_str());
         avcodec_free_context(&d.codec);
         av_buffer_unref(&d.hw_dev);
-        if (d.gpu_wanted && std::getenv("MURAL_VIDEO_INTEROP_TEST") == nullptr)
-            return fail("Vulkan Video would not open on the renderer's device");
-        d.gpu_wanted = false;
+        if (StrictHardware())
+            return fail(std::string(d.hw_name ? d.hw_name : "GPU") + " decoder would not open");
+        d.hw_name = nullptr;
         d.codec = avcodec_alloc_context3(codec);
         if (d.codec == nullptr || avcodec_parameters_to_context(d.codec, st->codecpar) < 0)
             return fail("out of memory");

@@ -13,7 +13,13 @@ include_directories(SYSTEM third_party)
 # Mural: the large third-party sources (glslang, SPIRV-Reflect, miniaudio, nlohmann-json) are not
 # kept in the repository. packaging/arch/PKGBUILD downloads them at pinned versions, or run
 # scripts/fetch-scene-deps.sh <dir>. Point MURAL_SCENE_DEPS_DIR at that folder.
-set(MURAL_SCENE_DEPS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/deps" CACHE PATH "Folder with glslang, SPIRV-Reflect, miniaudio, nlohmann")
+# Release tarballs (scripts/make-dist.sh) carry them in third_party/scene-deps and need no network.
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../scene-deps/glslang")
+    set(_mural_deps_default "${CMAKE_CURRENT_SOURCE_DIR}/../scene-deps")
+else()
+    set(_mural_deps_default "${CMAKE_CURRENT_SOURCE_DIR}/deps")
+endif()
+set(MURAL_SCENE_DEPS_DIR "${_mural_deps_default}" CACHE PATH "Folder with glslang, SPIRV-Reflect, miniaudio, nlohmann, quickjs")
 foreach(dep glslang SPIRV-Reflect miniaudio nlohmann quickjs)
     if(NOT EXISTS "${MURAL_SCENE_DEPS_DIR}/${dep}")
         message(FATAL_ERROR "Scene renderer dependency '${dep}' not found in ${MURAL_SCENE_DEPS_DIR}. Run scripts/fetch-scene-deps.sh ${MURAL_SCENE_DEPS_DIR} or set MURAL_SCENE_DEPS_DIR.")

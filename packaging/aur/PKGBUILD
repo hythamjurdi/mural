@@ -1,7 +1,7 @@
-# mural-git: builds the latest commit from GitHub. Once this is on the AUR (or in a local
-# repo) `yay -Syu --devel` keeps it updated. Push the project to github.com/hythamjurdi/mural first.
+# mural-git: builds the latest commit from GitHub (Arch, CachyOS and other Arch-based distros).
+# Published on the AUR (docs/AUR.md); `yay -Syu --devel` then keeps it updated.
 pkgname=mural-git
-pkgver=0.1.0.r0.g0000000
+pkgver=0.9.0.r0.g0000000
 pkgrel=1
 pkgdesc="Wallpaper Engine for KDE Plasma (Wayland): video, scene and web wallpapers with Workshop browsing"
 arch=('x86_64')
@@ -13,22 +13,32 @@ depends=(
     'mpv' 'libpulse'
     'vulkan-icd-loader' 'lz4' 'freetype2' 'ffmpeg'
 )
-makedepends=('cmake' 'ninja' 'git' 'vulkan-headers' 'eigen')
+makedepends=('cmake' 'ninja' 'git' 'vulkan-headers' 'eigen' 'python')
 optdepends=('steam: download wallpapers from the Workshop (install Wallpaper Engine through Steam/Proton)'
             'linux-wallpaperengine-git: alternative scene renderer (only used if you pick it)')
 provides=('mural')
 conflicts=('mural')
-source=("mural::git+https://github.com/hythamjurdi/mural.git")
-sha256sums=('SKIP')
+# The scene renderer's third-party sources, pinned to the commits scripts/fetch-scene-deps.sh uses
+source=("mural::git+https://github.com/hythamjurdi/mural.git"
+        "glslang::git+https://github.com/KhronosGroup/glslang.git#commit=e1b562a8bed273a02f30b59b66a5d499793cede5"
+        "SPIRV-Reflect::git+https://github.com/KhronosGroup/SPIRV-Reflect.git#commit=f3e261fda74ca81b44d1941931c6b7b5fe236d0e"
+        "miniaudio::git+https://github.com/mackron/miniaudio.git#commit=877ea4a7c2601c7b0f2a44e83dfac42e6470fea6"
+        "nlohmann::git+https://github.com/nlohmann/json.git#commit=55f93686c01528224f448c19128836e7df245f72"
+        "quickjs::git+https://github.com/quickjs-ng/quickjs.git#commit=d7215b0ad3fc2c562e8317fd9bca058fd4863804")
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 pkgver() {
     cd mural
-    printf "%s" "$(git describe --long --tags 2>/dev/null | sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g' \
-        || printf '0.1.0.r%s.g%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)")"
+    local ver
+    ver=$(sed -n 's/^project(mural VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+    printf '%s.r%s.g%s' "$ver" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
 }
 
 prepare() {
-    mural/scripts/fetch-scene-deps.sh "$srcdir/scene-deps"
+    mkdir -p scene-deps
+    for d in glslang SPIRV-Reflect miniaudio nlohmann quickjs; do
+        ln -sfn "$srcdir/$d" "scene-deps/$d"
+    done
 }
 
 build() {

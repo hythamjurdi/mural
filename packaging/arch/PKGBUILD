@@ -2,7 +2,7 @@
 #     makepkg -si          # build + install
 # Re-run it after pulling/editing to update. For `yay` updates from GitHub/AUR, see ../aur/PKGBUILD.
 pkgname=mural
-pkgver=0.8.1
+pkgver=0.9.0
 pkgrel=1
 pkgdesc="Wallpaper Engine for KDE Plasma (Wayland): video, scene and web wallpapers with Workshop browsing"
 arch=('x86_64')
@@ -14,7 +14,7 @@ depends=(
     'mpv' 'libpulse'
     'vulkan-icd-loader' 'lz4' 'freetype2' 'ffmpeg'   # Mural's built-in scene renderer
 )
-makedepends=('cmake' 'ninja' 'git' 'vulkan-headers' 'eigen')
+makedepends=('cmake' 'ninja' 'git' 'vulkan-headers' 'eigen' 'python')
 optdepends=('steam: download wallpapers from the Workshop (install Wallpaper Engine through Steam/Proton)'
             'linux-wallpaperengine-git: alternative scene renderer (only used if you pick it)')
 provides=('mural')

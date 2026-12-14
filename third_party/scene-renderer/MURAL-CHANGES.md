@@ -198,6 +198,14 @@ see `scripts/fetch-scene-deps.sh` (glslang, SPIRV-Reflect, miniaudio, nlohmann-j
 - `MURAL_VIDEO_INTEROP_TEST`: shared-device mode without a decode queue (software decode +
   upload), for testing on lavapipe.
 
+0.9.0:
+- Video decoding off NVIDIA: a separate FFmpeg Vulkan device is only used when it has a video
+  decode queue; otherwise VA-API (AMD/Intel), otherwise software. `PickFormat` follows the
+  attached device type. A video wallpaper (`MURAL_VIDEO_EXIT_ON_FAIL`) whose GPU decoder does
+  not start fails instead of decoding in software, so Mural falls back to mpv.
+- Release tarballs carry the third-party sources in `third_party/scene-deps`, picked up
+  automatically (no network at build time).
+
 Known gaps:
 - Volumetric light beams (no wallpaper here turns them on).
 - Cursor drag isn't delivered to scripts.

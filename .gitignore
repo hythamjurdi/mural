@@ -15,3 +15,5 @@ third_party/scene-renderer/deps/
 .mural-diag/
 Claude outputs/
 .mural-sync.tgz
+/dist/
+third_party/scene-deps/

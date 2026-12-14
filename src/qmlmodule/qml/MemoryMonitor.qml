@@ -60,7 +60,7 @@ ColumnLayout {
             Label {
                 visible: remote.gpuDevice && remote.gpuDevice.total > 0
                 text: remote.gpuDevice && remote.gpuDevice.total > 0
-                      ? "whole card: " + Mural.formatBytes(remote.gpuDevice.used) + " of " + Mural.formatBytes(remote.gpuDevice.total) + " in use (same number nvidia-smi shows)"
+                      ? "whole card: " + Mural.formatBytes(remote.gpuDevice.used) + " of " + Mural.formatBytes(remote.gpuDevice.total) + " in use"
                       : ""
                 opacity: 0.55; font.pixelSize: 11
             }
@@ -175,6 +175,6 @@ ColumnLayout {
         wrapMode: Text.WordWrap
         opacity: 0.6
         font.pixelSize: 11
-        text: "System RAM is PSS (proportional set size), summed over each wallpaper's renderer and every process it started, so shared libraries are counted fairly. VRAM is what the NVIDIA driver reports for those same processes. Stopped wallpapers use neither."
+        text: "System RAM is PSS (proportional set size), summed over each wallpaper's renderer and every process it started, so shared libraries are counted fairly. VRAM is what the graphics driver reports for those same processes (NVIDIA through NVML, AMD and Intel through the kernel's per-client counters; integrated GPUs show the shared memory they use). Stopped wallpapers use neither."
     }
 }

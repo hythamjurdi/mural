@@ -162,21 +162,29 @@ static qint64 fdinfoBytes(const QList<pid_t> &pids, bool *known)
             if (!content.contains("drm-client-id"))
                 continue;
             QByteArray clientId;
-            qint64 bytes = 0;
+            // Dedicated memory first (amdgpu "vram", Intel discrete "local0"/"vram0"); integrated
+            // GPUs (Intel iGPU, AMD APU) only have system memory regions, used when nothing else is.
+            qint64 dedicated = 0, shared = 0;
+            auto value = [](const QByteArray &line) {
+                const QList<QByteArray> parts = line.mid(line.indexOf(':') + 1).trimmed().split(' ');
+                qint64 v = parts.value(0).toLongLong();
+                const QByteArray unit = parts.value(1);
+                if (unit == "KiB") v *= 1024;
+                else if (unit == "MiB") v *= 1024 * 1024;
+                else if (unit == "GiB") v *= 1024LL * 1024 * 1024;
+                return v;
+            };
             for (const QByteArray &line : content.split('\n')) {
                 if (line.startsWith("drm-client-id:"))
                     clientId = line.mid(14).trimmed();
-                else if (line.startsWith("drm-memory-vram:") || line.startsWith("drm-total-vram0:")
-                         || line.startsWith("drm-total-local0:")) {
-                    const QList<QByteArray> parts = line.mid(line.indexOf(':') + 1).trimmed().split(' ');
-                    qint64 v = parts.value(0).toLongLong();
-                    const QByteArray unit = parts.value(1);
-                    if (unit == "KiB") v *= 1024;
-                    else if (unit == "MiB") v *= 1024 * 1024;
-                    else if (unit == "GiB") v *= 1024LL * 1024 * 1024;
-                    bytes = qMax(bytes, v);
-                }
+                else if (line.startsWith("drm-memory-vram:") || line.startsWith("drm-total-vram:")
+                         || line.startsWith("drm-total-vram0:") || line.startsWith("drm-total-local0:"))
+                    dedicated = qMax(dedicated, value(line));
+                else if (line.startsWith("drm-total-system0:") || line.startsWith("drm-total-gtt:")
+                         || line.startsWith("drm-memory-gtt:"))
+                    shared = qMax(shared, value(line));
             }
+            const qint64 bytes = dedicated > 0 ? dedicated : shared;
             if (!clientId.isEmpty() && !clients.contains(clientId)) {
                 clients.insert(clientId);
                 total += bytes;
@@ -201,11 +209,31 @@ qint64 gpuBytesFor(const QList<pid_t> &pids)
     return known ? nv : -1;
 }
 
+// AMD (amdgpu) reports whole-card VRAM in sysfs; summed over every card that has it.
+static QVariantMap sysfsVram()
+{
+    double used = 0, total = 0;
+    const QDir drm(QStringLiteral("/sys/class/drm"));
+    for (const QString &card : drm.entryList({QStringLiteral("card*")}, QDir::Dirs | QDir::NoDotAndDotDot)) {
+        if (card.contains('-'))
+            continue; // connectors (card0-DP-1)
+        QFile u(drm.absoluteFilePath(card + "/device/mem_info_vram_used"));
+        QFile t(drm.absoluteFilePath(card + "/device/mem_info_vram_total"));
+        if (!u.open(QIODevice::ReadOnly) || !t.open(QIODevice::ReadOnly))
+            continue;
+        used += u.readAll().trimmed().toDouble();
+        total += t.readAll().trimmed().toDouble();
+    }
+    if (total <= 0)
+        return {};
+    return {{"used", used}, {"total", total}};
+}
+
 QVariantMap gpuDevice()
 {
     g_nvml.init();
     if (!g_nvml.ok || !g_nvml.mem)
-        return {};
+        return sysfsVram();
     unsigned int devices = 0;
     if (g_nvml.count(&devices) != 0)
         return {};

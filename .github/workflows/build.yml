@@ -1,0 +1,114 @@
+# Builds Mural's packages on every push: the Debian 13 .deb and Fedora .rpm from the OBS recipe
+# (packaging/obs), and the Arch/CachyOS package (packaging/arch). A red job means that distro's
+# package would not build.
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  debian:
+    name: Debian 13 (.deb)
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    steps:
+      - name: Tools
+        run: apt-get update && apt-get install -y --no-install-recommends git ca-certificates xz-utils dpkg-dev devscripts equivs
+      - uses: actions/checkout@v4
+      - name: Release tarball
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          scripts/make-dist.sh /tmp/dist
+          mkdir -p /tmp/build && tar -C /tmp/build -xJf /tmp/dist/mural-*.tar.xz
+      - name: Debian packaging from packaging/obs
+        run: |
+          ver=$(sed -n 's/^project(mural VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          d=$(echo /tmp/build/mural-*)
+          mkdir -p "$d/debian/source"
+          for f in control rules changelog; do
+            sed -e "s/@VERSION@/$ver/g" -e "s/@RFCDATE@/$(LC_ALL=C date -R)/" packaging/obs/debian.$f > "$d/debian/$f"
+          done
+          chmod +x "$d/debian/rules"
+          echo "1.0" > "$d/debian/source/format"
+      - name: Build dependencies
+        run: cd /tmp/build/mural-* && mk-build-deps -i -r -t "apt-get -y --no-install-recommends" debian/control
+      - name: Runtime dependencies resolve
+        run: |
+          deps=$(sed -n '/^Package: mural/,$p' packaging/obs/debian.control | sed -n '/^Depends:/,/^[A-Z]/p' \
+                 | sed '1s/^Depends://;/^[A-Z]/d' | tr ',' '\n' | sed 's/([^)]*)//;s/^ *//;s/ *$//' \
+                 | grep -v '^\$' | grep -v '^$')
+          echo "$deps"
+          apt-get install -s $deps > /dev/null
+      - name: Build .deb
+        run: cd /tmp/build/mural-* && dpkg-buildpackage -b -us -uc
+      - name: Contents
+        run: dpkg -c /tmp/build/mural_*.deb | awk '{print $6}' | grep -v '/$' | head -60
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mural-debian13
+          path: /tmp/build/*.deb
+
+  fedora:
+    name: Fedora (.rpm)
+    runs-on: ubuntu-latest
+    container: fedora:latest
+    steps:
+      - name: Tools
+        run: dnf -y install git xz rpm-build rpmdevtools 'dnf-command(builddep)'
+      - uses: actions/checkout@v4
+      - name: Release tarball and spec
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          rpmdev-setuptree
+          scripts/make-dist.sh ~/rpmbuild/SOURCES
+          ver=$(sed -n 's/^project(mural VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          sed -e "s/@VERSION@/$ver/g" -e "s/@DATE@/$(LC_ALL=C date '+%a %b %d %Y')/" packaging/obs/mural.spec > ~/rpmbuild/SPECS/mural.spec
+      - name: Build dependencies
+        run: dnf -y builddep ~/rpmbuild/SPECS/mural.spec
+      - name: Build .rpm
+        run: rpmbuild -bb ~/rpmbuild/SPECS/mural.spec
+      - name: Contents
+        run: rpm -qlp ~/rpmbuild/RPMS/x86_64/mural-[0-9]*.rpm | head -60
+      - name: Installs (runtime dependencies resolve)
+        run: dnf -y install --setopt=install_weak_deps=False ~/rpmbuild/RPMS/x86_64/mural-[0-9]*.rpm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mural-fedora
+          path: ~/rpmbuild/RPMS/x86_64/*.rpm
+
+  arch:
+    name: ${{ matrix.name }} (pacman)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Arch
+            image: archlinux:latest
+          - name: CachyOS
+            image: cachyos/cachyos:latest
+    container: ${{ matrix.image }}
+    # the CachyOS image name may change; its result is informative
+    continue-on-error: ${{ matrix.name == 'CachyOS' }}
+    steps:
+      - name: Tools
+        run: pacman -Syu --noconfirm --needed base-devel git sudo
+      - uses: actions/checkout@v4
+      - name: Dependencies from the PKGBUILD
+        run: |
+          source packaging/arch/PKGBUILD
+          pacman -S --noconfirm --needed "${depends[@]}" "${makedepends[@]}" python
+      - name: makepkg
+        run: |
+          useradd -m builder
+          chown -R builder "$GITHUB_WORKSPACE"
+          sudo -u builder git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          cd packaging/arch && sudo -u builder makepkg -f --noconfirm
+      - name: Contents
+        run: pacman -Qlp packaging/arch/mural-[0-9]*.pkg.tar.zst | awk '{print $2}' | grep -v '/$' | head -60

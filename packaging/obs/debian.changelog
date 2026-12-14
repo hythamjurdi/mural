@@ -1,0 +1,5 @@
+mural (@VERSION@-1) unstable; urgency=medium
+
+  * Mural @VERSION@ (see README.md and third_party/scene-renderer/MURAL-CHANGES.md).
+
+ -- Hytham Jurdi <hythamjurdi@users.noreply.github.com>  @RFCDATE@

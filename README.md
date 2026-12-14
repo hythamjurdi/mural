@@ -19,14 +19,38 @@ It reads the wallpapers you subscribe to through Steam (Wallpaper Engine install
 | **Live RAM monitor** | **Plasma wallpaper settings** |
 | ![Live monitor](docs/screenshots/app-monitor.jpg) | ![Plasma settings](docs/screenshots/plasma-settings.jpg) |
 
-## Install (Arch)
+## Requirements
 
+- KDE Plasma 6 on **Wayland**, with Wallpaper Engine installed through **Steam** (Proton).
+- **Distros:** Arch (tested), CachyOS, Fedora KDE and Debian 13. Packages for all of them are built automatically on every change.
+- **GPUs:** NVIDIA (tested on an RTX 4090). AMD and Intel use the same Vulkan renderer through Mesa and are supported but not yet tested, so reports are welcome (`muralctl diag`). Video wallpapers decode with Vulkan Video, then VA-API, and switch to mpv if neither works.
+
+## Install
+
+**Arch / CachyOS**
 ```bash
-cd packaging/arch
-makepkg -si
+git clone https://github.com/hythamjurdi/mural && cd mural/packaging/arch && makepkg -si
 ```
+An AUR package (`mural-git`, updated with `yay -Syu --devel`) is coming ([docs/AUR.md](docs/AUR.md)).
 
-The first build also downloads the scene renderer's pinned third-party sources (about 100 MB) into `packaging/arch/scene-deps`. Run `makepkg -si` again to update. Once the `mural-git` AUR package exists, `yay -Syu --devel` will update it.
+**Fedora KDE / Debian 13:** package repositories are coming ([docs/OBS.md](docs/OBS.md)). Until then, build from source:
+```bash
+# Fedora
+sudo dnf install git cmake ninja-build gcc-c++ python3 'cmake(Qt6Quick)' 'cmake(Qt6WaylandCompositor)' \
+  'cmake(Qt6WebEngineQuick)' 'cmake(Qt6OpenGL)' 'cmake(Eigen3)' 'pkgconfig(mpv)' wayland-devel \
+  'pkgconfig(libavformat)' 'pkgconfig(libswscale)' 'pkgconfig(vulkan)' 'pkgconfig(liblz4)' \
+  'pkgconfig(freetype2)' 'pkgconfig(gl)' 'pkgconfig(libpulse)'
+# Debian 13
+sudo apt install git cmake ninja-build pkgconf python3 qt6-base-dev qt6-declarative-dev qt6-wayland-dev \
+  qt6-webengine-dev libqt6opengl6-dev libmpv-dev libwayland-dev libwayland-bin libavformat-dev \
+  libavcodec-dev libswscale-dev libvulkan-dev libeigen3-dev liblz4-dev libfreetype-dev libgl-dev libpulse-dev
+
+git clone https://github.com/hythamjurdi/mural && cd mural
+scripts/fetch-scene-deps.sh third_party/scene-deps
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+cmake --build build && sudo cmake --install build
+```
+Fedora's own FFmpeg leaves out H.264/HEVC. For those video wallpapers, switch to RPM Fusion's: `sudo dnf swap ffmpeg-free ffmpeg --allowerasing`, plus `sudo dnf swap mesa-va-drivers mesa-va-drivers-freeworld` on AMD/Intel.
 
 **First-time setup**
 1. Back up your desktop config: `muralctl backup`.
@@ -120,12 +144,5 @@ Methods: `Status, Diagnostics, Pause, Resume, TogglePause, Stop, Next, Previous,
 | Anything really wrong | `mural-rescue` |
 
 Global settings are in `~/.config/mural/mural.conf`. Per-screen settings are in Plasma's `plasma-org.kde.plasma.desktop-appletsrc`, wallpaper customizations in `~/.config/mural/properties/`, and backups in `~/.config/mural/backups/`.
-
-## Building by hand
-
-```bash
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=lib
-cmake --build build && sudo cmake --install build
-```
 
 License: GPL-3.0-or-later, except `mural-scene` (`src/scene`) and `third_party/scene-renderer`, which are GPL-2.0 (the renderer comes from [wallpaper-engine-kde-plugin](https://github.com/RainyPixel/wallpaper-engine-kde-plugin) by catsout and contributors). Mural isn't affiliated with Wallpaper Engine or Valve.
