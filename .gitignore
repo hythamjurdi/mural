@@ -3,9 +3,6 @@ build/
 /packaging/arch/src/
 /packaging/arch/pkg/
 /packaging/arch/*.pkg.tar.*
-/packaging/aur/src/
-/packaging/aur/pkg/
-/packaging/aur/mural/
 diag.txt
 scene-log.txt
 packaging/arch/scene-deps/
@@ -17,3 +14,6 @@ Claude outputs/
 .mural-sync.tgz
 /dist/
 third_party/scene-deps/
+# AUR test builds: everything in packaging/aur except the PKGBUILD
+/packaging/aur/*
+!/packaging/aur/PKGBUILD
