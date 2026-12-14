@@ -98,6 +98,28 @@ ColumnLayout {
         }
     }
     FormRow {
+        label: "Video memory"
+        help: "Saving mode renders each scene layer's effects only as large as your screen shows it and loads pictures no larger than your screen needs. The picture looks the same; a 4K or 8K scene can use half the video memory or less on a 1080p screen. Automatic turns it on for graphics cards with 8 GB or less and for integrated graphics. Restarts the scene."
+        ColumnLayout {
+            spacing: 2
+            ComboBox {
+                implicitContentWidthPolicy: ComboBox.WidestTextWhenCompleted
+                model: ["Automatic", "Normal", "Saving mode"]
+                currentIndex: page.cfgRoot.cfg_VramMode || 0
+                onActivated: (i) => page.cfgRoot.cfg_VramMode = i
+            }
+            Label {
+                readonly property real vram: Mural.cardVram()
+                readonly property bool small: vram > 0 ? vram <= 8.5 * 1073741824 : !Mural.isNvidia()
+                visible: (page.cfgRoot.cfg_VramMode || 0) === 0
+                text: (vram > 0 ? "Your graphics card has " + Mural.formatBytes(vram) : "Integrated or unknown graphics")
+                      + (small ? ": saving mode is on." : ": normal mode.")
+                opacity: 0.6
+                font.pixelSize: 11
+            }
+        }
+    }
+    FormRow {
         label: "Texture size"
         help: "Loads scene pictures no larger than this (using the smaller copies the wallpaper ships with). Saves video memory on 4K/8K wallpapers; most pictures are smaller anyway. Restarts the scene."
         ComboBox {

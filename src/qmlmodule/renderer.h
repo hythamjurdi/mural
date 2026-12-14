@@ -44,6 +44,9 @@ class Renderer : public QObject
     Q_PROPERTY(double sceneRenderScale READ sceneRenderScale WRITE setSceneRenderScale NOTIFY settingsChanged)
     Q_PROPERTY(int sceneTextureLimit READ sceneTextureLimit WRITE setSceneTextureLimit NOTIFY settingsChanged) // px, 0 = none
     Q_PROPERTY(bool sceneShadows READ sceneShadows WRITE setSceneShadows NOTIFY settingsChanged)
+    // 0 automatic (saving mode on graphics cards with 8 GB or less), 1 normal, 2 saving mode
+    Q_PROPERTY(int vramMode READ vramMode WRITE setVramMode NOTIFY settingsChanged)
+    Q_PROPERTY(bool lowVramActive READ lowVramActive NOTIFY settingsChanged)
     // 0: Mural's own video player (lighter; used when the video's sound is off), 1: mpv
     Q_PROPERTY(int videoEngine READ videoEngine WRITE setVideoEngine NOTIFY settingsChanged)
     Q_PROPERTY(bool sceneMouse READ sceneMouse WRITE setSceneMouse NOTIFY settingsChanged)
@@ -120,6 +123,11 @@ public:
     int sceneTextureLimit() const { return m_sceneTextureLimit; }
     void setSceneTextureLimit(int v);
     bool sceneShadows() const { return m_sceneShadows; }
+    int vramMode() const { return m_vramMode; }
+    void setVramMode(int v);
+    bool lowVramActive() const;
+    // Total video memory of the graphics card (bytes), 0 when unknown
+    static double cardVram();
     int videoEngine() const { return m_videoEngine; }
     void setVideoEngine(int v);
     void setSceneShadows(bool v);
@@ -186,6 +194,7 @@ private:
     double m_sceneRenderScale = 1.0;
     int m_sceneTextureLimit = 0;
     bool m_sceneShadows = true;
+    int m_vramMode = 0;
     int m_videoEngine = 0;
     bool m_videoForceMpv = false;
     bool m_videoSeparateDevice = false; // Mural's player: FFmpeg on its own Vulkan device (0.7 way)

@@ -24,5 +24,9 @@ struct SceneRenderTarget {
                            TextureFilter::LINEAR,
                            TextureFilter::LINEAR };
     Bind          bind {};
+    // Mural: how large the layer drawn from this target appears relative to its own size
+    // (layer scale); 0 = unknown. Low-video-memory mode shrinks such targets to what the
+    // screen actually shows.
+    float shown_scale { 0.0f };
 };
 } // namespace wallpaper

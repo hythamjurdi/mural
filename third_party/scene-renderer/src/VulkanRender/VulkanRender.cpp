@@ -24,6 +24,9 @@
 #include "FinPass.hpp"
 #include "Resource.hpp"
 #include "VideoTexture.hpp"
+#include "vvk/vma_wrapper.hpp"
+#include <chrono>
+#include <cmath>
 
 #include "Core/ArrayHelper.hpp"
 
@@ -138,6 +141,8 @@ struct VulkanRender::Impl {
     bool m_with_surface { false };
     bool m_inited { false };
     bool m_pass_loaded { false };
+    std::chrono::steady_clock::time_point m_vram_report_at {}; // Mural: when to log the VRAM breakdown
+    bool                                  m_vram_report_due { false };
 
     // Pending frame dump (see requestScreenshot). Served by the next swapchain
     // frame; `done` is always invoked exactly once.
@@ -431,6 +436,11 @@ void VulkanRender::Impl::drawFrame(Scene& scene) {
         return;
     }
     if (! (m_inited && m_pass_loaded)) return;
+
+    if (m_vram_report_due && std::chrono::steady_clock::now() >= m_vram_report_at) {
+        m_vram_report_due = false;
+        LOG_INFO("%s", vvk::VramReport(device().vma_allocator()).c_str());
+    }
 
     if (std::getenv("WP_VMA_LOG")) {
         static int s_vma_frame = 0;
@@ -746,6 +756,26 @@ void VulkanRender::Impl::setRenderTargetSize(Scene& scene, rg::RenderGraph& rg) 
         rt.width  = (i32)(rt.bind.scale * bind_rt->second.width);
         rt.height = (i32)(rt.bind.scale * bind_rt->second.height);
     }
+    // Mural: low-video-memory mode. A layer's effect buffers are as large as the layer itself;
+    // when the screen shows the layer smaller than that (a 4800x2700 scene on a 1080p screen),
+    // they shrink to the size actually shown. The picture on screen barely changes.
+    if (std::getenv("MURAL_LOW_VRAM") != nullptr && scene.ortho[0] > 0 && scene.ortho[1] > 0) {
+        const double px_per_unit = std::max((double)ext.width / scene.ortho[0], (double)ext.height / scene.ortho[1]) *
+                                   std::max(1.0, (double)scene.camera_zoom);
+        int shrunk = 0;
+        for (auto& item : scene.renderTargets) {
+            auto& rt = item.second;
+            if (rt.bind.enable || rt.shown_scale <= 0.0f) continue;
+            const double k = px_per_unit * rt.shown_scale;
+            if (k >= 0.95) continue;
+            rt.width  = std::max(1, (i32)std::ceil(rt.width * k));
+            rt.height = std::max(1, (i32)std::ceil(rt.height * k));
+            shrunk++;
+        }
+        if (shrunk > 0)
+            LOG_INFO("low video memory mode: %d layer buffers shrunk to the size shown (%.2f px per scene unit)",
+                     shrunk, px_per_unit);
+    }
     for (auto& item : scene.renderTargets) {
         auto& rt = item.second;
         if (! item.first.empty() && (rt.width * rt.height <= 4)) {
@@ -982,4 +1012,7 @@ void VulkanRender::Impl::compileRenderGraph(Scene& scene, rg::RenderGraph& rg) {
         VVK_CHECK_VOID_RE(upload_fence.Wait(vk_wait_time));
     }
     m_pass_loaded = true;
+    // log where video memory goes once the scene has settled
+    m_vram_report_at  = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+    m_vram_report_due = true;
 };

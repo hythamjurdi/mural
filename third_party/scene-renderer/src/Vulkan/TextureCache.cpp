@@ -1,3 +1,4 @@
+#include <cstdlib>
 
 #include "Shader.hpp"
 #include "Swapchain.hpp"
@@ -702,6 +703,9 @@ std::optional<ImageParameters> TextureCache::Query(std::string_view key, Texture
     query.content_hash = tex_hash;
     query.query_keys.insert(std::string(key));
     query.persist = persist;
+    if (std::getenv("MURAL_RT_LOG"))
+        LOG_INFO("render target #%zu created for '%.*s' (%ux%u, persist %d)", m_query_texs.size(),
+                 (int)key.size(), key.data(), content_hash.width, content_hash.height, (int)persist);
     if (auto opt = CreateTex(content_hash); opt.has_value()) {
         query.image = std::move(opt.value());
         return query.image;

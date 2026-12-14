@@ -24,6 +24,7 @@ Item {
             if (saved.sort >= 0) query.sort = saved.sort
             if (saved.days >= 0) query.days = saved.days
             query.matchAllTags = saved.matchAll
+            query.hideUnplayable = saved.hideUnplayable
             const tags = saved.tags ? JSON.parse(saved.tags) : []
             page.selectedTags = tags
             query.requiredTags = tags
@@ -35,6 +36,7 @@ Item {
             saved.sort = sort
             saved.days = days
             saved.matchAll = matchAllTags
+            saved.hideUnplayable = hideUnplayable
         }
     }
     property bool filtersRestored: false
@@ -48,6 +50,7 @@ Item {
         property int sort: -1
         property int days: -1
         property bool matchAll: true
+        property bool hideUnplayable: true
         property string tags: ""
     }
 
@@ -86,6 +89,14 @@ Item {
                     onToggled: query.matchAllTags = checked
                     ToolTip.visible: hovered
                     ToolTip.text: "On: results must have every selected tag. Off: any of them."
+                }
+                CheckBox {
+                    text: "Hide ones that can't play on Linux"
+                    checked: query.hideUnplayable
+                    onToggled: query.hideUnplayable = checked
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 400
+                    ToolTip.text: "Leaves out application wallpapers (Windows programs) and presets: saved settings for another wallpaper, which often has been removed from the Workshop. Mural plays only a preset's own picture or video."
                 }
                 Repeater {
                     model: page.categories

@@ -45,6 +45,9 @@ public:
     // RAM (PSS) and VRAM of every running wallpaper in this Plasma session, from each screen's
     // last measurement: {pss, gpu (-1 if unknown), screens (how many have a measurement)}
     Q_INVOKABLE QVariantMap wallpaperMemory() const;
+    // Total video memory of the graphics card in bytes (0 = unknown), and whether it is NVIDIA
+    Q_INVOKABLE double cardVram() const;
+    Q_INVOKABLE bool isNvidia() const;
 
     // WE stores colours as "r g b" floats in 0..1
     Q_INVOKABLE QColor weColor(const QVariant &value) const;

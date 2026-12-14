@@ -206,6 +206,30 @@ see `scripts/fetch-scene-deps.sh` (glslang, SPIRV-Reflect, miniaudio, nlohmann-j
 - Release tarballs carry the third-party sources in `third_party/scene-deps`, picked up
   automatically (no network at build time).
 
+0.9.1:
+- VMA blocks of 32 MiB instead of 256 MiB: up to 120 MiB less video memory reserved but unused
+  (one test scene: 480 -> 360 MiB reserved).
+- Allocation tracking (vma_wrapper TrackAllocation/UntrackAllocation): about 4 s after each scene
+  load the renderer logs where its video memory goes (render targets, textures, depth/shadow maps,
+  buffers, the largest allocations).
+- Video memory saving mode (`MURAL_LOW_VRAM`, `mural-scene --low-vram`): layer effect ping-pong
+  targets (`SceneRenderTarget::shown_scale` = layer scale) shrink to the size the screen shows
+  (screen px per scene unit x layer scale, only when below 0.95). Effect FBOs keep their size so
+  blur chains look the same. mural-scene also caps textures at the next power of two above the
+  screen size. A test scene on 1080p: 382 -> 152 MiB.
+## 0.9.2
+
+- Videos no GPU decoder takes (H.264 wider/taller than 4096 px, other codecs beyond 8192, or a
+  profile the GPU lacks) play in Mural's player with multithreaded software decoding (frames
+  uploaded to the GPU) instead of failing over to mpv: size limits are checked up front; a GPU
+  decoder that doesn't start on a separate device is replaced by a software one in place (on the
+  shared device it still exits, so Mural first retries with a separate device).
+
 Known gaps:
 - Volumetric light beams (no wallpaper here turns them on).
 - Cursor drag isn't delivered to scripts.
+- (Mural app) Presets whose base wallpaper isn't installed play their own background video or
+  picture, with a note in the library; applying a wallpaper by hand resumes a paused/stopped screen.
+- (Mural app) Browse: "Hide ones that can't play on Linux" (on by default, remembered) leaves out
+  application wallpapers and presets (no type tag / "Preset" tag + required items). My wallpapers:
+  the built-in-wallpapers and smallest-size filters, remembered like the other filters.

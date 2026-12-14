@@ -25,6 +25,8 @@ struct ProjectInfo {
     // Mural: the wallpaper's own size (scene canvas, video frame); 0 = fits any screen or unknown
     int width = 0;
     int height = 0;
+    QString presetOf;     // a preset: the workshop id of the wallpaper it is for
+    QString note;         // a line for the library about how this wallpaper plays (or why it can't)
     bool builtIn = false; // one of Wallpaper Engine's own example wallpapers (defaultprojects)
 
     QVariantMap toMap() const;

@@ -47,6 +47,7 @@ ColumnLayout {
     property real cfg_SceneRenderScale
     property int cfg_SceneTextureLimit
     property bool cfg_SceneShadows
+    property int cfg_VramMode
     property int cfg_VideoEngine
     property bool cfg_SceneMouse
     property bool cfg_SceneDisableParticles

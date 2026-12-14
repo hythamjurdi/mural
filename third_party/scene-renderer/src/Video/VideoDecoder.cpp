@@ -112,6 +112,21 @@ bool StrictHardware() {
            std::getenv("MURAL_VIDEO_INTEROP_TEST") == nullptr;
 }
 
+// Mural: decoder threads for software decoding: a few for a wallpaper layer, more for
+// pictures beyond 4K (a 5K H.264 video needs several cores to keep up).
+int SoftwareThreads(int w, int h) {
+    const unsigned hc = std::max(1u, std::thread::hardware_concurrency());
+    if ((long)w * h > 3840L * 2160L) return (int)std::clamp(hc / 4, 2u, 6u);
+    return (int)std::clamp(hc / 4, 1u, 4u);
+}
+
+// Mural: GPU video decoders (NVIDIA, AMD, Intel alike) take H.264 up to 4096 pixels per side and
+// the newer codecs up to 8192; larger videos go straight to software decoding.
+bool BeyondGpuDecoders(const AVCodecParameters* cp) {
+    const int limit = cp->codec_id == AV_CODEC_ID_H264 || cp->codec_id == AV_CODEC_ID_MPEG2VIDEO ? 4096 : 8192;
+    return cp->width > limit || cp->height > limit;
+}
+
 // Mural: does this codec decode on `type` through a device context?
 bool CodecHasHw(const AVCodec* codec, AVHWDeviceType type) {
     for (int i = 0;; i++) {
@@ -410,6 +425,26 @@ struct VideoDecoder::Impl {
         return true;
     }
 
+    // Mural: replaces the GPU decoder by a multithreaded software one, from the first frame.
+    bool reopenSoftware() {
+        const AVStream* st = fmt->streams[stream_index];
+        const AVCodec*  c  = avcodec_find_decoder(st->codecpar->codec_id);
+        avcodec_free_context(&codec);
+        av_buffer_unref(&hw_dev);
+        hw_name = nullptr;
+        codec   = c ? avcodec_alloc_context3(c) : nullptr;
+        if (! codec || avcodec_parameters_to_context(codec, st->codecpar) < 0) return false;
+        codec->thread_count = SoftwareThreads(width, height);
+        if (const int r = avcodec_open2(codec, c, nullptr); r < 0) {
+            LOG_ERROR("video: software decoder would not open: %s", AvError(r).c_str());
+            return false;
+        }
+        if (avformat_seek_file(fmt, stream_index, INT64_MIN, start_ts, start_ts, 0) < 0)
+            av_seek_frame(fmt, stream_index, start_ts, AVSEEK_FLAG_BACKWARD);
+        LOG_INFO("video: decoding in software (%d threads)", codec->thread_count);
+        return true;
+    }
+
     int freeSlotLocked() const {
         for (usize i = 0; i < slot_state.size(); i++)
             if (slot_state[i] == SlotState::Free) return (int)i;
@@ -441,12 +476,22 @@ struct VideoDecoder::Impl {
             if (! first_checked) {
                 first_checked = true;
                 if (hw_name && ! frame->hw_frames_ctx && StrictHardware()) {
-                    // The GPU decoder did not start (FFmpeg fell back to software). A video
-                    // wallpaper then fails, so Mural can try the next way (separate device, mpv)
-                    // instead of decoding a wallpaper-size video on one CPU thread.
-                    LOG_ERROR("video: %s did not start for this video", hw_name);
-                    failed = true;
-                    return;
+                    // The GPU decoder did not start (FFmpeg fell back to software on one thread).
+                    // On the renderer's shared device that ends the process, so Mural retries with
+                    // a separate decoder device; there, the video is reopened for multithreaded
+                    // software decoding (the GPU can't decode this video).
+                    if (gpu_dev && hw_dev && hw_dev->data == gpu_dev->data) {
+                        LOG_ERROR("video: %s did not start on the renderer's device", hw_name);
+                        failed = true;
+                        return;
+                    }
+                    LOG_INFO("video: %s cannot decode this video; switching to software decoding", hw_name);
+                    av_frame_unref(frame);
+                    if (! reopenSoftware()) {
+                        failed = true;
+                        return;
+                    }
+                    continue;
                 }
                 if (! gpu_dev)
                     LOG_INFO("video: decoding %s%s", frame->hw_frames_ctx ? "on the GPU, " : "in software",
@@ -612,12 +657,15 @@ std::unique_ptr<VideoDecoder> VideoDecoder::Open(std::shared_ptr<fs::IBinaryStre
     if (int r = avcodec_parameters_to_context(d.codec, st->codecpar); r < 0)
         return fail("bad codec parameters: " + AvError(r));
     // A wallpaper should stay light: a few threads are plenty for one layer.
-    d.codec->thread_count = (int)std::clamp(std::thread::hardware_concurrency() / 4, 1u, 4u);
+    d.codec->thread_count = SoftwareThreads(st->codecpar->width, st->codecpar->height);
     if (opts.shared_device && opts.nv12) {
         d.gpu_dev = av_buffer_ref(static_cast<AVBufferRef*>(opts.shared_device));
         if (! d.gpu_dev) return fail("out of memory");
     }
-    if (opts.hardware) {
+    if (opts.hardware && BeyondGpuDecoders(st->codecpar)) {
+        LOG_INFO("video: %dx%d %s is larger than GPU video decoders take; decoding in software (%d threads)",
+                 st->codecpar->width, st->codecpar->height, codec->name, d.codec->thread_count);
+    } else if (opts.hardware) {
         // Mural: Vulkan Video when this codec supports it and the driver offers it, else VA-API
         // (AMD/Intel drivers without Vulkan Video), else software
         const bool can    = CodecHasHw(codec, AV_HWDEVICE_TYPE_VULKAN);
@@ -650,16 +698,17 @@ std::unique_ptr<VideoDecoder> VideoDecoder::Open(std::shared_ptr<fs::IBinaryStre
     if (int r = avcodec_open2(d.codec, codec, nullptr); r < 0) {
         if (! d.hw_dev)
             return fail(std::string("cannot open the ") + codec->name + " decoder: " + AvError(r));
+        const bool on_shared = d.gpu_dev && d.hw_dev->data == d.gpu_dev->data;
+        if (StrictHardware() && on_shared)
+            return fail(std::string(d.hw_name ? d.hw_name : "GPU") + " decoder would not open");
         LOG_INFO("video: GPU decoder would not open (%s), decoding in software", AvError(r).c_str());
         avcodec_free_context(&d.codec);
         av_buffer_unref(&d.hw_dev);
-        if (StrictHardware())
-            return fail(std::string(d.hw_name ? d.hw_name : "GPU") + " decoder would not open");
         d.hw_name = nullptr;
         d.codec = avcodec_alloc_context3(codec);
         if (d.codec == nullptr || avcodec_parameters_to_context(d.codec, st->codecpar) < 0)
             return fail("out of memory");
-        d.codec->thread_count = (int)std::clamp(std::thread::hardware_concurrency() / 4, 1u, 4u);
+        d.codec->thread_count = SoftwareThreads(d.codec->width, d.codec->height);
         if (int r2 = avcodec_open2(d.codec, codec, nullptr); r2 < 0)
             return fail(std::string("cannot open the ") + codec->name + " decoder: " + AvError(r2));
     }

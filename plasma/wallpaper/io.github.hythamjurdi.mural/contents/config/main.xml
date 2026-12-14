@@ -47,6 +47,7 @@
     <entry name="SceneRenderScale" type="Double"><default>1.0</default></entry>
     <entry name="SceneTextureLimit" type="Int"><default>0</default></entry>
     <entry name="SceneShadows" type="Bool"><default>true</default></entry>
+    <entry name="VramMode" type="Int"><default>0</default></entry>
     <entry name="VideoEngine" type="Int"><default>0</default></entry>
     <entry name="SceneMouse" type="Bool"><default>false</default></entry>
     <entry name="SceneDisableParticles" type="Bool"><default>false</default></entry>

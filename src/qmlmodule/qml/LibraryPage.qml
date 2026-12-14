@@ -45,8 +45,9 @@ ColumnLayout {
                 opacity: 0.7; elide: Text.ElideRight; Layout.fillWidth: true
             }
             Label {
-                visible: page.selectedInfo.valid && !page.selectedInfo.supported
-                text: "This wallpaper type can't run on Linux (application wallpapers need Windows)."
+                visible: !!(page.selectedInfo.valid && !page.selectedInfo.supported)
+                text: page.selectedInfo.note || "This wallpaper type can't run on Linux (application wallpapers need Windows)."
+                wrapMode: Text.WordWrap; Layout.fillWidth: true
                 color: "#da4453"
             }
             RowLayout {

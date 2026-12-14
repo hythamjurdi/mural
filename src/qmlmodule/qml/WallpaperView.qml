@@ -77,6 +77,9 @@ Item {
         }
         p = Mural.toLocalFile(p)
         if (p !== _currentPath) {
+            // Applying a wallpaper by hand (not a playlist moving on) starts it again if this
+            // screen was paused or stopped: you want to see what you picked.
+            if (_currentPath && (!playlistOn || _manualPath)) { userPaused = false; userStopped = false }
             _currentPath = p
             _snapshotUrl = ""
             _project = p ? Mural.readProject(p) : ({})
@@ -421,6 +424,7 @@ Item {
             sceneRenderScale: view.c("SceneRenderScale", 1.0)
             sceneTextureLimit: view.c("SceneTextureLimit", 0)
             sceneShadows: view.c("SceneShadows", true)
+            vramMode: view.c("VramMode", 0)
             videoEngine: view.c("VideoEngine", 0)
             sceneMouse: view.c("SceneMouse", false)
             audioDevice: view.c("AudioDevice", "")

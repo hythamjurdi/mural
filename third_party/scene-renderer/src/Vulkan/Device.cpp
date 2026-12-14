@@ -176,6 +176,9 @@ bool Device::Create(Instance& inst, std::span<const Extension> exts, VkExtent2D 
         allocatorInfo.physicalDevice         = *device.m_gpu;
         allocatorInfo.device                 = *device.m_device;
         allocatorInfo.instance               = *inst.inst();
+        // Mural: 32 MiB blocks (VMA's default is 256 MiB): a wallpaper reserved up to ~125 MiB of
+        // video memory it never used; big render targets get their own allocation anyway.
+        allocatorInfo.preferredLargeHeapBlockSize = 32ull * 1024 * 1024;
         VVK_CHECK_BOOL_RE(vvk::CreateVmaAllocator(allocatorInfo, device.m_allocator));
     }
     device.m_asset_cache = std::make_unique<AssetCache>(device);

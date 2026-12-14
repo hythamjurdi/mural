@@ -368,6 +368,48 @@ ProjectInfo read(const QString &pathOrFolder)
 
     info.properties = normaliseProperties(o.value("general").toObject().value("properties").toObject());
     info.valid = true;
+
+    // Mural: a preset is settings (and often a picture or video) for another workshop wallpaper,
+    // named by "dependency". Without that wallpaper there is nothing to run, so play the preset's
+    // own background (a video before a picture) as a plain wallpaper when it has one.
+    const QString base = o.value("dependency").toVariant().toString();
+    if (!base.isEmpty() && (info.type == QLatin1String("unknown") || info.type == QLatin1String("preset"))) {
+        info.presetOf = base;
+        QString video, image;
+        auto consider = [&](const QString &rel) {
+            const QString abs = QDir(folder).absoluteFilePath(rel);
+            if (!QFileInfo(abs).isFile())
+                return;
+            const QString t = typeForMedia(abs);
+            if (t == QLatin1String("video") && video.isEmpty())
+                video = abs;
+            else if (t == QLatin1String("image") && image.isEmpty())
+                image = abs;
+        };
+        const QJsonObject preset = o.value("preset").toObject();
+        for (auto it = preset.begin(); it != preset.end(); ++it)
+            if (it.value().isString() && !it.value().toString().isEmpty())
+                consider(it.value().toString());
+        if (video.isEmpty() && image.isEmpty())
+            for (const QFileInfo &f : QDir(folder + "/files").entryInfoList(QDir::Files, QDir::Name))
+                consider(f.absoluteFilePath());
+        const QString media = !video.isEmpty() ? video : image;
+        if (!media.isEmpty()) {
+            info.type = typeForMedia(media);
+            info.entryFile = media;
+            info.supported = true;
+            info.note = QObject::tr("Preset for another wallpaper (Steam item %1) that isn't installed; "
+                                    "playing only its background %2.")
+                            .arg(base, info.type == QLatin1String("video") ? QObject::tr("video") : QObject::tr("picture"));
+        } else {
+            info.type = QStringLiteral("preset");
+            info.supported = false;
+            info.note = QObject::tr("Preset for another wallpaper (Steam item %1) that isn't installed, "
+                                    "and it has no picture or video of its own to play.").arg(base);
+        }
+        return info;
+    }
+
     if (info.type == QLatin1String("scene"))
         info.supported = QFileInfo::exists(folder + "/scene.pkg") || QFileInfo::exists(folder + "/scene.json")
             || QFileInfo::exists(info.entryFile);
@@ -400,5 +442,7 @@ QVariantMap ProjectInfo::toMap() const
         {"height", height},
         {"builtIn", builtIn},
         {"added", added},
+        {"presetOf", presetOf},
+        {"note", note},
     };
 }

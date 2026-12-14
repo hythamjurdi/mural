@@ -110,7 +110,7 @@ int main(int argc, char *argv[])
     QObject::connect(&trimTimer, &QTimer::timeout, [] { malloc_trim(0); });
     trimTimer.start(15000);
     QGuiApplication::setApplicationName(QStringLiteral("mural-scene"));
-    QGuiApplication::setDesktopFileName(QStringLiteral("mural-scene"));
+    QGuiApplication::setDesktopFileName(QStringLiteral("io.github.hythamjurdi.mural")); // so the desktop portal knows the app
 
     QCommandLineParser p;
     p.addOptions({
@@ -130,6 +130,7 @@ int main(int argc, char *argv[])
         {"span", "Show this part of a wallpaper spanning several screens", "x,y,w,h,canvasW,canvasH"},
         {"video", "Play this video file as the wallpaper (instead of --source); --fps 0 = the video's own rate", "file"},
         {"prepare-only", "With --video: write the video scene, print its folder and exit (for tests)"},
+        {"low-vram", "Video memory saving mode: layer effects at the size shown, pictures no larger than the screen needs"},
     });
     p.addHelpOption();
     p.process(app);
@@ -193,6 +194,20 @@ int main(int argc, char *argv[])
     if (!(ctl.renderScale > 0))
         ctl.renderScale = 1.0;
     ctl.mouse = p.isSet("mouse");
+    // Video memory saving mode: the renderer shrinks layer effect buffers to the size shown,
+    // and pictures load no larger than the screen needs (the next power of two up, so a
+    // picture filling the screen keeps full sharpness).
+    if (p.isSet("low-vram")) {
+        qputenv("MURAL_LOW_VRAM", "1");
+        if (qEnvironmentVariableIsEmpty("MURAL_TEXTURE_LIMIT") && !p.isSet("span")) {
+            int limit = 1024;
+            while (limit < qMax(ctl.width, ctl.height))
+                limit *= 2;
+            qputenv("MURAL_TEXTURE_LIMIT", QByteArray::number(limit));
+        }
+        fprintf(stderr, "mural-scene: video memory saving mode (pictures up to %s px)\n",
+                qgetenv("MURAL_TEXTURE_LIMIT").isEmpty() ? "full size" : qgetenv("MURAL_TEXTURE_LIMIT").constData());
+    }
     if (p.isSet("span")) {
         const QStringList v = p.value("span").split(QLatin1Char(','));
         if (v.size() == 6)

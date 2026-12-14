@@ -33,6 +33,7 @@ Item {
     property real sceneRenderScale: 1.0
     property int sceneTextureLimit: 0
     property bool sceneShadows: true
+    property int vramMode: 0
     property int videoEngine: 0
     property bool sceneMouse: false
     property string audioDevice: ""
@@ -275,6 +276,7 @@ Item {
             sceneRenderScale: host.sceneRenderScale
             sceneTextureLimit: host.sceneTextureLimit
             sceneShadows: host.sceneShadows
+            vramMode: host.vramMode
             videoEngine: host.videoEngine
             sceneMouse: host.sceneMouse
             audioDevice: host.audioDevice

@@ -22,6 +22,9 @@ class WorkshopQuery : public QAbstractListModel
     Q_PROPERTY(QStringList requiredTags READ requiredTags WRITE setRequiredTags NOTIFY queryChanged)
     Q_PROPERTY(QStringList excludedTags READ excludedTags WRITE setExcludedTags NOTIFY queryChanged)
     Q_PROPERTY(bool matchAllTags READ matchAllTags WRITE setMatchAllTags NOTIFY queryChanged)
+    // Mural: leave out Windows-only application wallpapers and presets (settings for another
+    // wallpaper, of which Mural plays only the preset's own picture or video)
+    Q_PROPERTY(bool hideUnplayable READ hideUnplayable WRITE setHideUnplayable NOTIFY queryChanged)
     Q_PROPERTY(QString creatorSteamId READ creatorSteamId WRITE setCreatorSteamId NOTIFY queryChanged)
     Q_PROPERTY(bool loading READ loading NOTIFY loadingChanged)
     Q_PROPERTY(QString error READ error NOTIFY errorChanged)
@@ -57,6 +60,8 @@ public:
     void setExcludedTags(const QStringList &t);
     bool matchAllTags() const { return m_matchAll; }
     void setMatchAllTags(bool m);
+    bool hideUnplayable() const { return m_hideUnplayable; }
+    void setHideUnplayable(bool h);
     QString creatorSteamId() const { return m_creator; }
     void setCreatorSteamId(const QString &s);
     bool loading() const { return m_reply != nullptr; }
@@ -89,7 +94,7 @@ private:
     int m_sort = MostPopular, m_days = 7, m_total = 0, m_page = 1;
     QString m_search, m_creator, m_cursor = QStringLiteral("*"), m_error;
     QStringList m_required, m_excluded;
-    bool m_matchAll = true, m_autoRefresh = true, m_refreshQueued = false;
+    bool m_matchAll = true, m_autoRefresh = true, m_refreshQueued = false, m_hideUnplayable = true;
 };
 
 // One-off Workshop lookups (full details for one item) and helpers for the UI.

@@ -61,6 +61,14 @@ QVariantMap WorkshopApi::parseItem(const QJsonObject &o)
         else if (tag.contains(QLatin1String(" x ")) || tag.contains(QLatin1String("Definition")) || tag.contains(QLatin1String("resolution"), Qt::CaseInsensitive))
             resolution = tag;
     }
+    // Mural: a preset (settings, maybe a picture or video, for another wallpaper) carries no
+    // wallpaper type of its own, or a "Preset" tag, and lists that wallpaper as a required item
+    const bool presetTag = tags.contains(QStringLiteral("Preset"), Qt::CaseInsensitive);
+    const bool needsOther = o.value("num_children").toInt() > 0 || !o.value("children").toArray().isEmpty();
+    const bool preset = presetTag || (needsOther && type.isEmpty());
+    if (preset)
+        type = QStringLiteral("Preset");
+    m["preset"] = preset;
     m["tags"] = tags;
     m["type"] = type;
     m["contentRating"] = rating;
@@ -146,6 +154,16 @@ void WorkshopQuery::setMatchAllTags(bool m)
         scheduleRefresh();
 }
 
+void WorkshopQuery::setHideUnplayable(bool h)
+{
+    if (m_hideUnplayable == h)
+        return;
+    m_hideUnplayable = h;
+    Q_EMIT queryChanged();
+    if (m_autoRefresh)
+        scheduleRefresh();
+}
+
 bool WorkshopQuery::hasMore() const
 {
     return m_items.size() < m_total && !m_cursor.isEmpty();
@@ -200,12 +218,18 @@ void WorkshopQuery::request(bool append)
     q.addQueryItem("return_tags", "true");
     q.addQueryItem("return_vote_data", "true");
     q.addQueryItem("return_short_description", "true");
+    q.addQueryItem("return_children", "true"); // presets list the wallpaper they are for
 
     QStringList excluded = m_excluded;
     if (!MuralConfig::instance()->showMature() && !m_required.contains("Mature"))
         excluded << "Mature";
     if (!MuralConfig::instance()->showQuestionable() && !m_required.contains("Questionable"))
         excluded << "Questionable";
+    if (m_hideUnplayable) {
+        for (const QString &t : {QStringLiteral("Application"), QStringLiteral("Preset")})
+            if (!m_required.contains(t, Qt::CaseInsensitive))
+                excluded << t;
+    }
     for (int i = 0; i < m_required.size(); ++i)
         q.addQueryItem(QStringLiteral("requiredtags[%1]").arg(i), m_required[i]);
     for (int i = 0; i < excluded.size(); ++i)
@@ -275,12 +299,18 @@ void WorkshopQuery::onReply(QNetworkReply *reply, bool append)
     const QJsonObject resp = QJsonDocument::fromJson(reply->readAll()).object().value("response").toObject();
     setError(QString());
 
+    const bool skipPresets = m_hideUnplayable && !m_required.contains(QStringLiteral("Preset"), Qt::CaseInsensitive);
+    const bool skipApps = m_hideUnplayable && !m_required.contains(QStringLiteral("Application"), Qt::CaseInsensitive);
     QList<QVariantMap> items;
-    for (const auto &v : resp.value("publishedfiledetails").toArray()) {
+    const QJsonArray raw = resp.value("publishedfiledetails").toArray();
+    for (const auto &v : raw) {
         const QJsonObject o = v.toObject();
         if (o.value("result").toInt(1) != 1)
             continue;
         QVariantMap m = WorkshopApi::parseItem(o);
+        if ((skipPresets && m["preset"].toBool())
+            || (skipApps && m["type"].toString().compare(QLatin1String("Application"), Qt::CaseInsensitive) == 0))
+            continue;
         m["installed"] = m_installed.contains(m["id"].toString());
         items << m;
     }
@@ -301,8 +331,11 @@ void WorkshopQuery::onReply(QNetworkReply *reply, bool append)
             beginInsertRows({}, m_items.size(), m_items.size() + items.size() - 1);
             m_items << items;
             endInsertRows();
-        } else {
+        } else if (raw.isEmpty()) {
             m_cursor.clear();
+        } else if (!m_cursor.isEmpty()) {
+            // every item on this page was left out by a filter: fetch the next page
+            QMetaObject::invokeMethod(this, [this] { loadMore(); }, Qt::QueuedConnection);
         }
     } else {
         beginResetModel();

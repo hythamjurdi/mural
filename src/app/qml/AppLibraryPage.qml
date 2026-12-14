@@ -27,7 +27,22 @@ Item {
         ColumnLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            LibraryFilterBar { library: page.library; Layout.fillWidth: true }
+            LibraryFilterBar {
+                library: page.library
+                Layout.fillWidth: true
+                displayFilters: true
+                // "My screen" means the largest connected screen
+                screenSize: {
+                    let best = Qt.size(0, 0)
+                    const list = Qt.application.screens
+                    for (let i = 0; i < list.length; i++) {
+                        const sc = list[i]
+                        const w = Math.round(sc.width * sc.devicePixelRatio), h = Math.round(sc.height * sc.devicePixelRatio)
+                        if (w * h > best.width * best.height) best = Qt.size(w, h)
+                    }
+                    return best
+                }
+            }
             LibraryGrid {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
@@ -56,9 +71,17 @@ Item {
             Label { text: page.info.title || ""; font.bold: true; font.pixelSize: 17; wrapMode: Text.WordWrap; Layout.fillWidth: true }
             Label { text: (page.info.type || "") + "  ·  " + (page.info.contentRating || ""); opacity: 0.7 }
             Label {
-                visible: !!(page.info.valid && !page.info.supported)
+                visible: !!(page.info.valid && !page.info.supported) && !page.info.note
                 text: "Can't run on Linux"
                 color: "#da4453"
+            }
+            Label {
+                visible: !!page.info.note
+                text: page.info.note || ""
+                color: page.info.supported ? palette.windowText : "#da4453"
+                opacity: page.info.supported ? 0.75 : 1
+                wrapMode: Text.WordWrap
+                Layout.fillWidth: true
             }
             Repeater {
                 model: page.info.supported ? page.remote.screens : []

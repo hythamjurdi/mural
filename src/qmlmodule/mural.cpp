@@ -216,6 +216,16 @@ QString Mural::formatBytes(double bytes) const
     return QLocale().formattedDataSize(qint64(bytes), 1);
 }
 
+double Mural::cardVram() const
+{
+    return Renderer::cardVram();
+}
+
+bool Mural::isNvidia() const
+{
+    return QFile::exists(QStringLiteral("/proc/driver/nvidia/version"));
+}
+
 QVariantMap Mural::wallpaperMemory() const
 {
     double pss = 0, gpu = 0;

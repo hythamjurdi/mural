@@ -530,6 +530,8 @@ bool Renderer::buildCommand(QString &program, QStringList &args, QProcessEnviron
              << "--speed" << QString::number(m_speed) << "--muted" << "--no-media";
         if (spanValid())
             args << "--span" << spanArg();
+        if (lowVramActive())
+            args << "--low-vram";
         env.insert(QStringLiteral("QSG_RHI_BACKEND"), QStringLiteral("opengl"));
         // Decoding normally runs on the renderer's own Vulkan device (frames never leave the
         // GPU); if that failed, FFmpeg gets a device of its own as in 0.7.
@@ -614,6 +616,8 @@ bool Renderer::buildCommand(QString &program, QStringList &args, QProcessEnviron
                 env.insert(QStringLiteral("MURAL_TEXTURE_LIMIT"), QString::number(m_sceneTextureLimit));
             if (!m_sceneShadows)
                 env.insert(QStringLiteral("MURAL_NO_SHADOWS"), QStringLiteral("1"));
+            if (lowVramActive())
+                args << "--low-vram";
             const QVariantMap pub = publicProps(m_userProps);
             if (!pub.isEmpty())
                 args << "--props" << QString::fromUtf8(QJsonDocument(QJsonObject::fromVariantMap(pub)).toJson(QJsonDocument::Compact));
@@ -980,6 +984,37 @@ void Renderer::setVideoEngine(int v)
     m_videoEngine = v;
     Q_EMIT settingsChanged();
     if (m_process && m_project.type == QLatin1String("video"))
+        restart();
+}
+
+double Renderer::cardVram()
+{
+    static const double total = MemoryProbe::gpuDevice().value(QStringLiteral("total")).toDouble();
+    return total;
+}
+
+bool Renderer::lowVramActive() const
+{
+    if (m_vramMode == 2)
+        return true;
+    if (m_vramMode == 1)
+        return false;
+    // Automatic: graphics cards with 8 GB or less, and integrated GPUs (whose video memory is
+    // shared system memory; Intel reports no total). NVIDIA always reports one.
+    const double total = cardVram();
+    if (total > 0)
+        return total <= 8.5 * 1024 * 1024 * 1024;
+    return !isNvidia();
+}
+
+void Renderer::setVramMode(int v)
+{
+    if (v == m_vramMode)
+        return;
+    const bool was = lowVramActive();
+    m_vramMode = v;
+    Q_EMIT settingsChanged();
+    if (was != lowVramActive() && m_process && m_engine == QLatin1String("kde-scene"))
         restart();
 }
 

@@ -77,7 +77,7 @@ Fedora's own FFmpeg leaves out H.264/HEVC. For those video wallpapers, switch to
 
 **Display and audio**
 - Fill, fit or stretch, speed and an FPS cap.
-- Lower render resolution and a texture size limit for 4K/8K scenes.
+- **Video memory saving mode** (automatic on graphics cards with 8 GB or less): scene effects render at the size your screen shows and pictures load no larger than it needs. The picture looks the same, and a 4K scene on a 1080p screen uses less than half the video memory. Lower render resolution and a texture size limit are there too.
 - OLED care (pixel shift, dim when idle), accent colour from the wallpaper, and an optional lock-screen still.
 - Sound is off by default. When on: volume, auto-mute while other apps play, and audio-reactive wallpapers that follow your output or a microphone.
 

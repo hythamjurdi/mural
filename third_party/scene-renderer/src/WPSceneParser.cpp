@@ -991,6 +991,8 @@ std::shared_ptr<SceneNode> ParseImageObj(ParseContext& context, wpscene::WPImage
             // Mural: a linked layer's result is read by a later layer; its buffers must not be
             // shared with other layers in between.
             if (isLinkTarget) scene.renderTargets[effect_ppong_a].allowReuse = false;
+            scene.renderTargets[effect_ppong_a].shown_scale =
+                std::max(std::abs(wpimgobj.scale[0]), std::abs(wpimgobj.scale[1]));
             scene.renderTargets[effect_ppong_b] = scene.renderTargets.at(effect_ppong_a);
             if (isOffscreen) {
                 // Dedicated RT for the final output of invisible dependency nodes.
@@ -1034,6 +1036,7 @@ std::shared_ptr<SceneNode> ParseImageObj(ParseContext& context, wpscene::WPImage
                             .height     = (uint16_t)(wpimgobj.size[1] / (float)wpfbo.scale),
                             .allowReuse = true
                         };
+
                     }
                     fboMap[wpfbo.name] = rtname;
                 }

@@ -54,13 +54,13 @@ ColumnLayout {
         opacity: 0.7
     }
     Label {
-        visible: editor.project.valid && editor.project.type !== "scene" && (!editor.project.properties || editor.project.properties.length === 0)
+        visible: !!(editor.project.valid && editor.project.type !== "scene" && (!editor.project.properties || editor.project.properties.length === 0))
         text: "“" + (editor.project.title || "") + "” has no customisation options."
         opacity: 0.7
     }
 
     RowLayout {
-        visible: editor.project.valid && editor.project.properties && editor.project.properties.length > 0
+        visible: !!(editor.project.valid && editor.project.properties && editor.project.properties.length > 0)
         Label { text: editor.project.title || ""; font.bold: true; font.pixelSize: 16; Layout.fillWidth: true; elide: Text.ElideRight }
         Button { text: "Reset to defaults"; icon.name: "edit-undo"; onClicked: Mural.resetUserProperties(editor.wallpaperId) }
     }
