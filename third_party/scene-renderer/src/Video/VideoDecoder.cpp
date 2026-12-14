@@ -1,0 +1,684 @@
+#include "VideoDecoder.hpp"
+
+#include "Fs/IBinaryStream.h"
+#include "Utils/Logging.h"
+
+extern "C" {
+#include <libavcodec/avcodec.h>
+#include <libavformat/avformat.h>
+#include <libavutil/hwcontext.h>
+#include <libavutil/frame.h>
+#include <libavutil/imgutils.h>
+#include <libavutil/pixdesc.h>
+#include <libswscale/swscale.h>
+}
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <condition_variable>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <mutex>
+#include <thread>
+
+using namespace wallpaper;
+using namespace wallpaper::video;
+
+namespace
+{
+
+std::string AvError(int code) {
+    char buf[AV_ERROR_MAX_STRING_SIZE] {};
+    av_strerror(code, buf, sizeof(buf));
+    return buf;
+}
+
+// AVIO view of [base, base + size) of a VFS stream. Only the decoder thread
+// touches it after Open().
+struct SliceIo {
+    std::shared_ptr<fs::IBinaryStream> stream;
+    i64                                base { 0 };
+    i64                                size { 0 };
+    i64                                pos { 0 };
+
+    static int Read(void* opaque, uint8_t* buf, int buf_size) {
+        auto*     io   = static_cast<SliceIo*>(opaque);
+        const i64 left = io->size - io->pos;
+        if (left <= 0) return AVERROR_EOF;
+        const i64 want = std::min<i64>(buf_size, left);
+        if (! io->stream->SeekSet((idx)(io->base + io->pos))) return AVERROR(EIO);
+        const usize got = io->stream->Read(buf, (usize)want);
+        if (got == 0) return AVERROR_EOF;
+        io->pos += (i64)got;
+        return (int)got;
+    }
+
+    static int64_t Seek(void* opaque, int64_t offset, int whence) {
+        auto* io = static_cast<SliceIo*>(opaque);
+        if (whence & AVSEEK_SIZE) return io->size;
+        i64 next = 0;
+        switch (whence & ~AVSEEK_FORCE) {
+        case SEEK_SET: next = offset; break;
+        case SEEK_CUR: next = io->pos + offset; break;
+        case SEEK_END: next = io->size + offset; break;
+        default: return AVERROR(EINVAL);
+        }
+        if (next < 0 || next > io->size) return AVERROR(EINVAL);
+        io->pos = next;
+        return next;
+    }
+};
+
+enum class SlotState
+{
+    Free,  // may be written by the worker
+    Ready, // holds a decoded frame not yet displayed
+    Shown, // returned by Acquire(); must not be written
+};
+
+// Never skip more than this many frames in a row while catching up, so a
+// decoder slower than real time still shows (late) frames instead of none.
+constexpr int kMaxSkipRun = 12;
+// Frames this far behind the clock are decoded but not converted.
+constexpr double kSkipBehind = 0.25;
+
+} // namespace
+
+// Mural: picks the Vulkan (GPU) output when the decoder offers it, else the first software one.
+enum AVPixelFormat PickFormat(AVCodecContext*, const enum AVPixelFormat* fmts) {
+    for (const enum AVPixelFormat* p = fmts; *p != AV_PIX_FMT_NONE; p++)
+        if (*p == AV_PIX_FMT_VULKAN) return *p;
+    for (const enum AVPixelFormat* p = fmts; *p != AV_PIX_FMT_NONE; p++) {
+        const AVPixFmtDescriptor* d = av_pix_fmt_desc_get(*p);
+        if (d && ! (d->flags & AV_PIX_FMT_FLAG_HWACCEL)) return *p;
+    }
+    return fmts[0];
+}
+
+void NoFree(void*, uint8_t*) {}
+
+struct VideoDecoder::Impl {
+    VideoDecoder::Options opts;
+    AVBufferRef*          hw_dev { nullptr };
+    // Mural: GPU-frame mode (Options::shared_device)
+    AVBufferRef*          gpu_dev { nullptr };   // the renderer's device
+    AVBufferRef*          upload_fc { nullptr }; // NV12 frames for software-decoded pictures
+    AVFrame*              nv12 { nullptr };      // software NV12 picture before upload
+    std::vector<AVFrame*> gpu_slots;
+    bool                  gpu_decoded { false };
+    bool                  gpu_wanted { false }; // Vulkan Video requested on the shared device
+    AVFrame*              sw { nullptr }; // GPU frames downloaded here when not NV12
+    i32                   slot_w { 0 };
+    i32                   slot_h { 0 };
+    bool                  bt709 { true };
+    bool                  full_range { false };
+    double                fps { 30.0 };
+    SliceIo          io;
+    AVIOContext*     avio { nullptr };
+    AVFormatContext* fmt { nullptr };
+    AVCodecContext*  codec { nullptr };
+    SwsContext*      sws { nullptr };
+    AVPacket*        pkt { nullptr };
+    AVFrame*         frame { nullptr };
+    int              stream_index { -1 };
+    AVRational       time_base { 1, 1 };
+    i64              start_ts { 0 };
+    double           nominal_frame { 1.0 / 30.0 };
+    i32              width { 0 };
+    i32              height { 0 };
+
+    // worker state
+    std::thread                worker;
+    mutable std::mutex         mtx;
+    std::condition_variable    cv;
+    bool                       stop { false };
+    std::vector<std::uint8_t*> slot_ptrs;
+    std::vector<SlotState>     slot_state;
+    std::vector<double>        slot_time;
+    int                        shown { -1 };
+    double                     target { 0.0 };
+    std::atomic<double>        loop_length { 0.0 };
+    std::atomic<bool>          failed { false };
+
+    ~Impl() {
+        {
+            std::lock_guard<std::mutex> lk(mtx);
+            stop = true;
+        }
+        cv.notify_all();
+        if (worker.joinable()) worker.join();
+        for (auto*& f : gpu_slots) av_frame_free(&f);
+        av_frame_free(&nv12);
+        av_buffer_unref(&upload_fc);
+        sws_freeContext(sws);
+        av_frame_free(&sw);
+        av_frame_free(&frame);
+        av_packet_free(&pkt);
+        avcodec_free_context(&codec);
+        avformat_close_input(&fmt);
+        if (avio) av_freep(&avio->buffer);
+        avio_context_free(&avio);
+        av_buffer_unref(&hw_dev);
+        av_buffer_unref(&gpu_dev);
+    }
+
+    // Next decoded frame into `frame`. Loops to the start at end of stream.
+    // Returns false on an unrecoverable error.
+    bool decodeNext(bool& looped) {
+        looped = false;
+        for (int attempts = 0; attempts < 2; attempts++) {
+            while (true) {
+                int r = avcodec_receive_frame(codec, frame);
+                if (r == 0) return true;
+                if (r == AVERROR_EOF) break;
+                if (r != AVERROR(EAGAIN)) {
+                    LOG_ERROR("video texture: decode failed: %s", AvError(r).c_str());
+                    return false;
+                }
+                r = av_read_frame(fmt, pkt);
+                if (r == AVERROR_EOF) {
+                    avcodec_send_packet(codec, nullptr); // drain
+                    continue;
+                }
+                if (r < 0) {
+                    LOG_ERROR("video texture: read failed: %s", AvError(r).c_str());
+                    return false;
+                }
+                if (pkt->stream_index == stream_index) {
+                    r = avcodec_send_packet(codec, pkt);
+                    if (r < 0 && r != AVERROR(EAGAIN) && r != AVERROR_INVALIDDATA) {
+                        av_packet_unref(pkt);
+                        LOG_ERROR("video texture: send packet failed: %s", AvError(r).c_str());
+                        return false;
+                    }
+                }
+                av_packet_unref(pkt);
+            }
+            // End of stream: rewind and loop.
+            looped = true;
+            if (avformat_seek_file(fmt, stream_index, INT64_MIN, start_ts, start_ts, 0) < 0 &&
+                av_seek_frame(fmt, stream_index, start_ts, AVSEEK_FLAG_BACKWARD) < 0) {
+                LOG_ERROR("video texture: cannot rewind to loop");
+                return false;
+            }
+            avcodec_flush_buffers(codec);
+        }
+        LOG_ERROR("video texture: stream yields no frames");
+        return false;
+    }
+
+    bool convert(std::uint8_t* dst) {
+        sws = sws_getCachedContext(sws,
+                                   frame->width,
+                                   frame->height,
+                                   (AVPixelFormat)frame->format,
+                                   width,
+                                   height,
+                                   AV_PIX_FMT_RGBA,
+                                   SWS_BILINEAR,
+                                   nullptr,
+                                   nullptr,
+                                   nullptr);
+        if (sws == nullptr) return false;
+        // Honour the stream's matrix and range (BT.709 HD video would come out
+        // with shifted colours under swscale's BT.601 default).
+        const int cs        = frame->colorspace == AVCOL_SPC_UNSPECIFIED
+                                  ? (height >= 720 ? SWS_CS_ITU709 : SWS_CS_ITU601)
+                                  : (int)frame->colorspace;
+        const int src_range = frame->color_range == AVCOL_RANGE_JPEG ? 1 : 0;
+        sws_setColorspaceDetails(sws,
+                                 sws_getCoefficients(cs),
+                                 src_range,
+                                 sws_getCoefficients(SWS_CS_DEFAULT),
+                                 1,
+                                 0,
+                                 1 << 16,
+                                 1 << 16);
+        uint8_t* planes[4]  = { dst, nullptr, nullptr, nullptr };
+        int      strides[4] = { width * 4, 0, 0, 0 };
+        return sws_scale(sws, frame->data, frame->linesize, 0, frame->height, planes, strides) ==
+               height;
+    }
+
+    // Mural: the frame as NV12 in one 8-bit plane: luma rows, then interleaved chroma rows.
+    bool logged_mode { false };
+
+    bool convertNv12(std::uint8_t* dst) {
+        const int w = width, h = height, ch = (h + 1) / 2, cw = 2 * ((w + 1) / 2);
+        if (! logged_mode) {
+            logged_mode = true;
+            LOG_INFO("video: decoding %s", frame->hw_frames_ctx ? "on the GPU (Vulkan Video)" : "in software");
+        }
+        const AVFrame* src = frame;
+        if (frame->hw_frames_ctx) {
+            const auto* hwfc = reinterpret_cast<const AVHWFramesContext*>(frame->hw_frames_ctx->data);
+            if (hwfc->sw_format == AV_PIX_FMT_NV12) {
+                // straight from the GPU into the upload slot
+                AVFrame* out  = av_frame_alloc();
+                if (! out) return false;
+                out->format      = AV_PIX_FMT_NV12;
+                out->width       = w;
+                out->height      = h;
+                out->data[0]     = dst;
+                out->data[1]     = dst + (size_t)slot_w * h;
+                out->linesize[0] = slot_w;
+                out->linesize[1] = slot_w;
+                out->buf[0] = av_buffer_create(dst, (size_t)slot_w * slot_h, NoFree, nullptr, 0);
+                const int r = out->buf[0] ? av_hwframe_transfer_data(out, frame, 0) : AVERROR(ENOMEM);
+                av_frame_free(&out);
+                if (r < 0) {
+                    LOG_ERROR("video: GPU frame download failed: %s", AvError(r).c_str());
+                    return false;
+                }
+                return true;
+            }
+            if (! sw) sw = av_frame_alloc();
+            if (! sw) return false;
+            if (const int r = av_hwframe_transfer_data(sw, frame, 0); r < 0) {
+                LOG_ERROR("video: GPU frame download failed: %s", AvError(r).c_str());
+                return false;
+            }
+            src = sw;
+        }
+        if (src->format == AV_PIX_FMT_NV12) {
+            for (int y = 0; y < h; y++)
+                std::memcpy(dst + (size_t)y * slot_w, src->data[0] + (size_t)y * src->linesize[0], (size_t)w);
+            for (int y = 0; y < ch; y++)
+                std::memcpy(dst + (size_t)(h + y) * slot_w, src->data[1] + (size_t)y * src->linesize[1], (size_t)cw);
+            return true;
+        }
+        sws = sws_getCachedContext(sws, src->width, src->height, (AVPixelFormat)src->format, w, h,
+                                   AV_PIX_FMT_NV12, SWS_POINT, nullptr, nullptr, nullptr);
+        if (sws == nullptr) return false;
+        uint8_t* planes[4]  = { dst, dst + (size_t)slot_w * h, nullptr, nullptr };
+        int      strides[4] = { slot_w, slot_w, 0, 0 };
+        return sws_scale(sws, src->data, src->linesize, 0, src->height, planes, strides) == h;
+    }
+
+    // Mural: puts the decoded picture into `out` as an NV12 Vulkan frame on the renderer's
+    // device: GPU-decoded frames are moved as they are, others converted and uploaded.
+    bool toGpu(AVFrame* out) {
+        av_frame_unref(out);
+        if (frame->hw_frames_ctx) {
+            const auto* hwfc = reinterpret_cast<const AVHWFramesContext*>(frame->hw_frames_ctx->data);
+            if (frame->format == AV_PIX_FMT_VULKAN && hwfc->sw_format == AV_PIX_FMT_NV12) {
+                if (! logged_mode) {
+                    logged_mode = true;
+                    gpu_decoded = true;
+                    LOG_INFO("video: decoding on the GPU (Vulkan Video), frames stay on the GPU");
+                }
+                av_frame_move_ref(out, frame);
+                return true;
+            }
+        }
+        if (! logged_mode) {
+            logged_mode = true;
+            if (gpu_wanted && ! frame->hw_frames_ctx &&
+                std::getenv("MURAL_VIDEO_INTEROP_TEST") == nullptr) {
+                // FFmpeg could not start Vulkan Video on the renderer's device; software
+                // decoding a wallpaper-size video would cost far more than a second device
+                LOG_ERROR("video: Vulkan Video did not start on the renderer's device");
+                return false;
+            }
+            LOG_INFO("video: decoding %s, uploading frames to the GPU",
+                     frame->hw_frames_ctx ? "on the GPU (not NV12)" : "in software");
+        }
+        // software NV12 picture of width x height
+        const AVFrame* src = frame;
+        if (frame->hw_frames_ctx) {
+            if (! sw) sw = av_frame_alloc();
+            if (! sw) return false;
+            av_frame_unref(sw);
+            if (const int r = av_hwframe_transfer_data(sw, frame, 0); r < 0) {
+                LOG_ERROR("video: GPU frame download failed: %s", AvError(r).c_str());
+                return false;
+            }
+            src = sw;
+        }
+        if (src->format != AV_PIX_FMT_NV12 || src->width != width || src->height != height) {
+            if (! nv12) {
+                nv12 = av_frame_alloc();
+                if (! nv12) return false;
+                nv12->format = AV_PIX_FMT_NV12;
+                nv12->width  = width;
+                nv12->height = height;
+                if (av_frame_get_buffer(nv12, 0) < 0) return false;
+            }
+            sws = sws_getCachedContext(sws, src->width, src->height, (AVPixelFormat)src->format,
+                                       width, height, AV_PIX_FMT_NV12, SWS_POINT, nullptr,
+                                       nullptr, nullptr);
+            if (sws == nullptr) return false;
+            if (sws_scale(sws, src->data, src->linesize, 0, src->height, nv12->data,
+                          nv12->linesize) != height)
+                return false;
+            src = nv12;
+        }
+        if (! upload_fc) {
+            upload_fc = av_hwframe_ctx_alloc(gpu_dev);
+            if (! upload_fc) return false;
+            auto* fc      = reinterpret_cast<AVHWFramesContext*>(upload_fc->data);
+            fc->format    = AV_PIX_FMT_VULKAN;
+            fc->sw_format = AV_PIX_FMT_NV12;
+            fc->width     = width;
+            fc->height    = height;
+            if (const int r = av_hwframe_ctx_init(upload_fc); r < 0) {
+                LOG_ERROR("video: cannot create GPU upload frames: %s", AvError(r).c_str());
+                av_buffer_unref(&upload_fc);
+                return false;
+            }
+        }
+        if (const int r = av_hwframe_get_buffer(upload_fc, out, 0); r < 0) {
+            LOG_ERROR("video: no GPU frame for upload: %s", AvError(r).c_str());
+            return false;
+        }
+        if (const int r = av_hwframe_transfer_data(out, src, 0); r < 0) {
+            LOG_ERROR("video: GPU frame upload failed: %s", AvError(r).c_str());
+            av_frame_unref(out);
+            return false;
+        }
+        return true;
+    }
+
+    int freeSlotLocked() const {
+        for (usize i = 0; i < slot_state.size(); i++)
+            if (slot_state[i] == SlotState::Free) return (int)i;
+        return -1;
+    }
+
+    void run() {
+        double loop_base = 0.0; // stream time where the current loop starts
+        double loop_end  = 0.0; // end of the last frame seen in this loop
+        int    skip_run  = 0;
+        while (true) {
+            int    slot = -1;
+            double want = 0.0;
+            {
+                std::unique_lock<std::mutex> lk(mtx);
+                cv.wait(lk, [&] {
+                    return stop || freeSlotLocked() >= 0;
+                });
+                if (stop) return;
+                slot = freeSlotLocked();
+                want = target;
+            }
+
+            bool looped = false;
+            if (! decodeNext(looped)) {
+                failed = true;
+                return;
+            }
+            if (looped) {
+                if (loop_end <= 0.0) loop_end = nominal_frame;
+                loop_base += loop_end;
+                loop_length = loop_end;
+                loop_end    = 0.0;
+            }
+
+            const i64    ts  = frame->best_effort_timestamp != AV_NOPTS_VALUE
+                                   ? frame->best_effort_timestamp
+                                   : frame->pts;
+            const double rel = ts == AV_NOPTS_VALUE
+                                   ? loop_end
+                                   : std::max(0.0, (double)(ts - start_ts) * av_q2d(time_base));
+            const double dur =
+                frame->duration > 0 ? (double)frame->duration * av_q2d(time_base) : nominal_frame;
+            loop_end = std::max(loop_end, rel + dur);
+
+            // Far behind the clock (e.g. a mirrored screen resumed): jump whole
+            // loops instead of decoding through them.
+            const double len = loop_length.load();
+            if (len > 0.0 && want - (loop_base + rel) > len + kSkipBehind)
+                loop_base += std::floor((want - (loop_base + rel)) / len) * len;
+
+            const double at = loop_base + rel;
+            if (at + dur < want - kSkipBehind && skip_run < kMaxSkipRun) {
+                skip_run++;
+                av_frame_unref(frame);
+                continue;
+            }
+            skip_run = 0;
+
+            const bool ok = gpu_dev     ? toGpu(gpu_slots[(usize)slot])
+                            : opts.nv12 ? convertNv12(slot_ptrs[(usize)slot])
+                                        : convert(slot_ptrs[(usize)slot]);
+            av_frame_unref(frame);
+            if (! ok) {
+                LOG_ERROR("video texture: pixel conversion failed");
+                failed = true;
+                return;
+            }
+            {
+                std::lock_guard<std::mutex> lk(mtx);
+                slot_state[(usize)slot] = SlotState::Ready;
+                slot_time[(usize)slot]  = at;
+            }
+        }
+    }
+};
+
+VideoDecoder::VideoDecoder(): m(std::make_unique<Impl>()) {}
+VideoDecoder::~VideoDecoder() = default;
+
+i32    VideoDecoder::Width() const { return m->width; }
+i32    VideoDecoder::SlotWidth() const { return m->slot_w; }
+i32    VideoDecoder::SlotHeight() const { return m->slot_h; }
+bool   VideoDecoder::Bt709() const { return m->bt709; }
+bool   VideoDecoder::FullRange() const { return m->full_range; }
+double VideoDecoder::FrameRate() const { return m->fps; }
+bool   VideoDecoder::Hardware() const { return m->hw_dev != nullptr; }
+
+void* VideoDecoder::SlotFrame(int slot) const {
+    if (slot < 0 || (usize)slot >= m->gpu_slots.size()) return nullptr;
+    return m->gpu_slots[(usize)slot];
+}
+i32    VideoDecoder::Height() const { return m->height; }
+double VideoDecoder::LoopLength() const { return m->loop_length.load(); }
+bool   VideoDecoder::Failed() const { return m->failed.load(); }
+
+std::string VideoDecoder::Description() const {
+    char buf[160];
+    std::snprintf(buf,
+                  sizeof(buf),
+                  "%s %dx%d %s%s",
+                  m->codec->codec ? m->codec->codec->name : "?",
+                  m->width,
+                  m->height,
+                  m->fmt->iformat ? m->fmt->iformat->name : "?",
+                  m->hw_dev ? ", GPU decoding requested" : ", software decoding");
+    return buf;
+}
+
+double VideoDecoder::SlotTime(int slot) const {
+    std::lock_guard<std::mutex> lk(m->mtx);
+    if (slot < 0 || (usize)slot >= m->slot_time.size()) return -1.0;
+    return m->slot_time[(usize)slot];
+}
+
+std::unique_ptr<VideoDecoder> VideoDecoder::Open(std::shared_ptr<fs::IBinaryStream> stream,
+                                                 i64 offset, i64 size, std::string* err) {
+    return Open(std::move(stream), offset, size, err, Options {});
+}
+
+std::unique_ptr<VideoDecoder> VideoDecoder::Open(std::shared_ptr<fs::IBinaryStream> stream,
+                                                 i64 offset, i64 size, std::string* err,
+                                                 Options opts) {
+    auto fail = [err](std::string why) -> std::unique_ptr<VideoDecoder> {
+        if (err) *err = std::move(why);
+        return nullptr;
+    };
+    if (! stream) return fail("cannot open the texture file");
+    if (offset < 0 || size <= 0 || offset + size > (i64)stream->Size())
+        return fail("video payload lies outside the texture file");
+
+    std::unique_ptr<VideoDecoder> dec(new VideoDecoder());
+    auto&                         d = *dec->m;
+    d.opts                          = opts;
+    d.io                            = SliceIo { std::move(stream), offset, size, 0 };
+
+    constexpr int io_buf_size = 64 * 1024;
+    auto*         io_buf      = static_cast<unsigned char*>(av_malloc(io_buf_size));
+    if (io_buf == nullptr) return fail("out of memory");
+    d.avio =
+        avio_alloc_context(io_buf, io_buf_size, 0, &d.io, &SliceIo::Read, nullptr, &SliceIo::Seek);
+    if (d.avio == nullptr) {
+        av_free(io_buf);
+        return fail("out of memory");
+    }
+
+    d.fmt = avformat_alloc_context();
+    if (d.fmt == nullptr) return fail("out of memory");
+    d.fmt->pb = d.avio;
+    d.fmt->flags |= AVFMT_FLAG_CUSTOM_IO;
+    if (int r = avformat_open_input(&d.fmt, nullptr, nullptr, nullptr); r < 0) {
+        // avformat_open_input frees the context on failure
+        return fail("not a readable video container: " + AvError(r));
+    }
+    if (int r = avformat_find_stream_info(d.fmt, nullptr); r < 0)
+        return fail("cannot read stream info: " + AvError(r));
+
+    const AVCodec* codec = nullptr;
+    d.stream_index       = av_find_best_stream(d.fmt, AVMEDIA_TYPE_VIDEO, -1, -1, &codec, 0);
+    if (d.stream_index < 0 || codec == nullptr)
+        return fail("no decodable video stream: " + AvError(d.stream_index));
+    // Only the picture is used; audio tracks are never decoded.
+    for (unsigned i = 0; i < d.fmt->nb_streams; i++)
+        if ((int)i != d.stream_index) d.fmt->streams[i]->discard = AVDISCARD_ALL;
+
+    AVStream* st = d.fmt->streams[d.stream_index];
+    d.time_base  = st->time_base;
+    d.start_ts   = st->start_time != AV_NOPTS_VALUE ? st->start_time : 0;
+    if (st->avg_frame_rate.num > 0 && st->avg_frame_rate.den > 0) {
+        d.nominal_frame = av_q2d(av_inv_q(st->avg_frame_rate));
+        d.fps           = av_q2d(st->avg_frame_rate);
+    }
+    {
+        const auto* cp = st->codecpar;
+        d.full_range   = cp->color_range == AVCOL_RANGE_JPEG;
+        d.bt709        = cp->color_space == AVCOL_SPC_BT709 ||
+                  (cp->color_space != AVCOL_SPC_BT470BG && cp->color_space != AVCOL_SPC_SMPTE170M &&
+                   cp->height >= 720);
+    }
+
+    d.codec = avcodec_alloc_context3(codec);
+    if (d.codec == nullptr) return fail("out of memory");
+    if (int r = avcodec_parameters_to_context(d.codec, st->codecpar); r < 0)
+        return fail("bad codec parameters: " + AvError(r));
+    // A wallpaper should stay light: a few threads are plenty for one layer.
+    d.codec->thread_count = (int)std::clamp(std::thread::hardware_concurrency() / 4, 1u, 4u);
+    if (opts.shared_device && opts.nv12) {
+        d.gpu_dev = av_buffer_ref(static_cast<AVBufferRef*>(opts.shared_device));
+        if (! d.gpu_dev) return fail("out of memory");
+    }
+    if (opts.hardware) {
+        // Mural: Vulkan Video, when this codec supports it and the driver offers it
+        bool can = false;
+        for (int i = 0;; i++) {
+            const AVCodecHWConfig* c = avcodec_get_hw_config(codec, i);
+            if (! c) break;
+            if (c->device_type == AV_HWDEVICE_TYPE_VULKAN &&
+                (c->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX))
+                can = true;
+        }
+        if (can && d.gpu_dev) {
+            // Mural: decode on the renderer's own device; frames never leave the GPU
+            d.hw_dev               = av_buffer_ref(d.gpu_dev);
+            d.gpu_wanted           = true;
+            d.codec->hw_device_ctx = av_buffer_ref(d.hw_dev);
+            d.codec->get_format    = PickFormat;
+            d.codec->thread_count  = 1;
+        } else if (d.gpu_dev) {
+            LOG_INFO("video: no Vulkan video decoding for %s, decoding in software", codec->name);
+        } else if (can && av_hwdevice_ctx_create(&d.hw_dev, AV_HWDEVICE_TYPE_VULKAN, nullptr, nullptr, 0) >= 0) {
+            d.codec->hw_device_ctx = av_buffer_ref(d.hw_dev);
+            d.codec->get_format    = PickFormat;
+            d.codec->thread_count  = 1;
+        } else {
+            LOG_INFO("video: no Vulkan video decoding for %s here, decoding in software", codec->name);
+        }
+    }
+    if (int r = avcodec_open2(d.codec, codec, nullptr); r < 0) {
+        if (! d.hw_dev)
+            return fail(std::string("cannot open the ") + codec->name + " decoder: " + AvError(r));
+        LOG_INFO("video: GPU decoder would not open (%s), decoding in software", AvError(r).c_str());
+        avcodec_free_context(&d.codec);
+        av_buffer_unref(&d.hw_dev);
+        if (d.gpu_wanted && std::getenv("MURAL_VIDEO_INTEROP_TEST") == nullptr)
+            return fail("Vulkan Video would not open on the renderer's device");
+        d.gpu_wanted = false;
+        d.codec = avcodec_alloc_context3(codec);
+        if (d.codec == nullptr || avcodec_parameters_to_context(d.codec, st->codecpar) < 0)
+            return fail("out of memory");
+        d.codec->thread_count = (int)std::clamp(std::thread::hardware_concurrency() / 4, 1u, 4u);
+        if (int r2 = avcodec_open2(d.codec, codec, nullptr); r2 < 0)
+            return fail(std::string("cannot open the ") + codec->name + " decoder: " + AvError(r2));
+    }
+
+    d.width  = d.codec->width;
+    d.height = d.codec->height;
+    if (d.width <= 0 || d.height <= 0 || d.width > 8192 || d.height > 8192)
+        return fail("unsupported video size " + std::to_string(d.width) + "x" +
+                    std::to_string(d.height));
+
+    d.slot_w = opts.nv12 ? (d.width + 1) / 2 * 2 : d.width * 4;
+    d.slot_h = opts.nv12 ? d.height + (d.height + 1) / 2 : d.height;
+
+    d.pkt   = av_packet_alloc();
+    d.frame = av_frame_alloc();
+    if (d.pkt == nullptr || d.frame == nullptr) return fail("out of memory");
+    return dec;
+}
+
+bool VideoDecoder::StartGpu(int count) {
+    if (m->worker.joinable() || count < 2 || ! m->gpu_dev) return false;
+    m->gpu_slots.assign((usize)count, nullptr);
+    for (auto*& f : m->gpu_slots)
+        if (! (f = av_frame_alloc())) return false;
+    m->slot_state.assign((usize)count, SlotState::Free);
+    m->slot_time.assign((usize)count, 0.0);
+    m->worker = std::thread([this] {
+        m->run();
+    });
+    return true;
+}
+
+bool VideoDecoder::Start(std::vector<std::uint8_t*> slots) {
+    if (m->worker.joinable() || slots.size() < 2) return false;
+    for (auto* p : slots)
+        if (p == nullptr) return false;
+    m->slot_ptrs = std::move(slots);
+    m->slot_state.assign(m->slot_ptrs.size(), SlotState::Free);
+    m->slot_time.assign(m->slot_ptrs.size(), 0.0);
+    m->worker = std::thread([this] {
+        m->run();
+    });
+    return true;
+}
+
+int VideoDecoder::Acquire(double t) {
+    // Tolerance for clocks that land a hair before a frame's timestamp.
+    constexpr double eps = 1e-4;
+    int              best;
+    {
+        std::lock_guard<std::mutex> lk(m->mtx);
+        m->target = t;
+        best      = -1;
+        for (usize i = 0; i < m->slot_state.size(); i++) {
+            if (m->slot_state[i] != SlotState::Ready || m->slot_time[i] > t + eps) continue;
+            if (best < 0 || m->slot_time[i] > m->slot_time[(usize)best]) best = (int)i;
+        }
+        if (best >= 0) {
+            // Frames older than the chosen one will never be displayed.
+            for (usize i = 0; i < m->slot_state.size(); i++)
+                if (m->slot_state[i] == SlotState::Ready &&
+                    m->slot_time[i] < m->slot_time[(usize)best])
+                    m->slot_state[i] = SlotState::Free;
+            if (m->shown >= 0) m->slot_state[(usize)m->shown] = SlotState::Free;
+            m->slot_state[(usize)best] = SlotState::Shown;
+            m->shown                   = best;
+        }
+    }
+    m->cv.notify_all();
+    return best;
+}

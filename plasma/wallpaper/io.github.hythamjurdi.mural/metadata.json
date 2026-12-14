@@ -1,0 +1,16 @@
+{
+    "KPackageStructure": "Plasma/Wallpaper",
+    "KPlugin": {
+        "Authors": [ { "Name": "Hytham Jurdi" } ],
+        "Category": "",
+        "Description": "Animated wallpapers from Wallpaper Engine: video, scene and web, with Workshop browsing",
+        "Icon": "io.github.hythamjurdi.mural",
+        "Id": "io.github.hythamjurdi.mural",
+        "License": "GPL-3.0-or-later",
+        "Name": "Mural (Wallpaper Engine)",
+        "Version": "0.8.1",
+        "Website": "https://github.com/hythamjurdi/mural"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0",
+    "X-KDE-ParentApp": "org.kde.plasmashell"
+}

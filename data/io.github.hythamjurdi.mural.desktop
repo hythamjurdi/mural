@@ -1,0 +1,24 @@
+[Desktop Entry]
+Type=Application
+Name=Mural
+GenericName=Animated Wallpapers
+Comment=Browse the Wallpaper Engine Workshop and control your animated KDE wallpapers
+Exec=mural %U
+Icon=io.github.hythamjurdi.mural
+Terminal=false
+Categories=Qt;KDE;Settings;DesktopSettings;
+Keywords=wallpaper;wallpaper engine;live wallpaper;animated;workshop;steam;video wallpaper;
+StartupNotify=true
+Actions=Library;Monitor;Settings;
+
+[Desktop Action Library]
+Name=My wallpapers
+Exec=mural --page library
+
+[Desktop Action Monitor]
+Name=Live memory monitor
+Exec=mural --page monitor
+
+[Desktop Action Settings]
+Name=Settings
+Exec=mural --page settings

@@ -1,0 +1,146 @@
+#!/usr/bin/env bash
+# muralctl — control Mural wallpapers from a terminal, a KDE shortcut or an OpenDeck button.
+set -euo pipefail
+
+SERVICE=io.github.hythamjurdi.Mural
+OBJ=/Mural
+IFACE=io.github.hythamjurdi.Mural
+PLUGIN=io.github.hythamjurdi.mural
+APPLETSRC="${XDG_CONFIG_HOME:-$HOME/.config}/plasma-org.kde.plasma.desktop-appletsrc"
+BACKUPS="${XDG_CONFIG_HOME:-$HOME/.config}/mural/backups"
+
+usage() {
+    cat <<EOF
+Usage: muralctl <command> [screen] [args]
+
+Screen is an index (0, 1, …) as shown by 'muralctl status', or 'all' (default).
+
+Playback:
+  status                 Show what every screen is playing and its memory use
+  pause | resume | toggle
+  stop                   Stop the renderer completely (frees RAM / GPU)
+  next | prev | random
+  mute                   Toggle mute
+  reload                 Restart the renderer (also re-enables a disabled wallpaper)
+  identify               Show each screen's name/nickname on it for a few seconds
+  set <screen> <path>    Play a wallpaper folder / video / image on a screen
+  diag                   Print everything needed to debug a problem (renderer logs, GPU, Plasma log)
+
+Desktop setup (your Plasma config is backed up first, to $BACKUPS):
+  enable                 Make Mural the wallpaper type on every screen
+  disable                Switch every screen back to Plasma's normal image wallpaper
+  backup                 Only back up the Plasma desktop config
+EOF
+}
+
+screen_arg() {
+    case "${1:-all}" in
+        all|"") echo -1 ;;
+        *[!0-9]*) echo "muralctl: screen must be a number or 'all'" >&2; exit 2 ;;
+        *) echo "$1" ;;
+    esac
+}
+
+call() { busctl --user call "$SERVICE" "$OBJ" "$IFACE" "$@"; }
+
+backup_config() {
+    mkdir -p "$BACKUPS"
+    if [[ -f "$APPLETSRC" ]]; then
+        local dest="$BACKUPS/plasma-org.kde.plasma.desktop-appletsrc.$(date +%Y%m%d-%H%M%S)"
+        cp -a "$APPLETSRC" "$dest"
+        echo "Backed up Plasma desktop config to $dest"
+    fi
+}
+
+plasma_script() {
+    busctl --user call org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell evaluateScript s "$1" >/dev/null
+}
+
+cmd="${1:-}"; shift || true
+case "$cmd" in
+    status)
+        call SetMonitoring b true >/dev/null 2>&1 && sleep 1.3   # fresh memory numbers
+        if command -v python3 >/dev/null; then
+            read -r -d '' PYCODE <<'PY' || true
+import json, sys
+d = json.loads(json.load(sys.stdin)["data"][0])
+mb = lambda b: f"{b/1048576:.0f} MB" if b and b > 0 else "-"
+for s in d.get("screens", []):
+    m = s.get("memory") or {}
+    name = s["screen"] if s.get("nickname") in (None, "", s["screen"]) else f'{s["nickname"]} ({s["screen"]})'
+    cpu = m.get("cpu")
+    line = f'[{s["index"]}] {name:<24} {s["state"]:<10} {s.get("type",""):<6} RAM {mb(m.get("pss")):>7}  GPU {mb(m.get("gpu")):>7}  CPU {("%d%%" % cpu) if cpu is not None and cpu >= 0 else "-":>5}  {s.get("title","")}'
+    if s.get("reason"):
+        line += f'   ({s["reason"]})'
+    print(line)
+h = d.get("host") or {}
+print(f'plasmashell itself: {mb(h.get("pss"))}')
+PY
+            busctl --user --json=short call "$SERVICE" "$OBJ" "$IFACE" Status | python3 -c "$PYCODE"
+        else
+            call Status
+        fi ;;
+    diag)
+        echo "== Mural diagnostics ($(date)) =="
+        echo "-- GPU / kernel"
+        [[ -r /proc/driver/nvidia/version ]] && head -1 /proc/driver/nvidia/version
+        for n in /dev/dri/renderD*; do
+            [[ -e "$n" ]] || continue
+            d=$(basename "$(readlink -f "/sys/class/drm/$(basename "$n")/device/driver" 2>/dev/null)" 2>/dev/null)
+            echo "$n driver=$d"
+        done
+        echo "-- Renderers"
+        if command -v python3 >/dev/null; then
+            read -r -d '' PYDIAG <<'PY' || true
+import json, sys
+d = json.loads(json.load(sys.stdin)["data"][0])
+print("version", d.get("version"), "| safe mode:", d.get("safeMode"), "| buffer sharing:", d.get("bufferIntegration"))
+print("gpu:", d.get("gpu"))
+print("disabled wallpapers:", d.get("broken"))
+for s in d.get("screens", []):
+    m = s.get("memory") or {}
+    print()
+    print(f'[{s["index"]}] {s["screen"]} ({s.get("nickname")}): {s["state"]} {s.get("type")} "{s.get("title")}" mode={s.get("renderMode")}')
+    print("   cpu%:", m.get("cpu"), " pss MB:", round((m.get("pss") or 0) / 1048576), " gpu MB:", round((m.get("gpu") or 0) / 1048576))
+    if s.get("reason"): print("   reason:", s["reason"])
+    if s.get("lastError"): print("   error:", s["lastError"])
+    print("   command:", s.get("commandLine"))
+    log = (s.get("log") or "").splitlines()[-40:]
+    if log:
+        print("   log:")
+        for l in log: print("     ", l)
+PY
+            busctl --user call "$SERVICE" "$OBJ" "$IFACE" SetMonitoring b true >/dev/null 2>&1; sleep 1.3
+            busctl --user --json=short call "$SERVICE" "$OBJ" "$IFACE" Diagnostics | python3 -c "$PYDIAG"
+        else
+            call Diagnostics
+        fi
+        echo
+        echo "-- Plasma log (compositor / Mural lines, this boot)"
+        journalctl --user -b --no-pager -o cat 2>/dev/null | grep -iE 'waylandcompositor|hardwareintegration|mural|dmabuf|egl' | tail -n 40
+        ;;
+    pause)   call Pause i "$(screen_arg "${1:-}")" ;;
+    resume)  call Resume i "$(screen_arg "${1:-}")" ;;
+    toggle)  call TogglePause i "$(screen_arg "${1:-}")" ;;
+    stop)    call Stop i "$(screen_arg "${1:-}")" ;;
+    next)    call Next i "$(screen_arg "${1:-}")" ;;
+    prev|previous) call Previous i "$(screen_arg "${1:-}")" ;;
+    random)  call Random i "$(screen_arg "${1:-}")" ;;
+    mute)    call ToggleMute i "$(screen_arg "${1:-}")" ;;
+    identify) call Identify i "$(screen_arg "${1:-}")" ;;
+    reload)  call Reload i "$(screen_arg "${1:-}")" ;;
+    set)
+        [[ $# -ge 2 ]] || { usage; exit 2; }
+        call SetWallpaper is "$(screen_arg "$1")" "$(realpath "$2")" ;;
+    enable)
+        backup_config
+        plasma_script "desktops().forEach(function(d){ d.wallpaperPlugin = '$PLUGIN'; });"
+        echo "Mural is now the wallpaper type on every screen. Pick a wallpaper in the Mural app or Desktop and Wallpaper settings." ;;
+    disable)
+        backup_config
+        plasma_script "desktops().forEach(function(d){ d.wallpaperPlugin = 'org.kde.image'; });"
+        echo "Switched every screen back to Plasma's image wallpaper." ;;
+    backup)  backup_config ;;
+    ""|-h|--help|help) usage ;;
+    *) echo "muralctl: unknown command '$cmd'" >&2; usage; exit 2 ;;
+esac

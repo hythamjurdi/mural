@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kcfg xmlns="http://www.kde.org/standards/kcfg/1.0"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="http://www.kde.org/standards/kcfg/1.0 http://www.kde.org/standards/kcfg/1.0/kcfg.xsd">
+  <kcfgfile name=""/>
+  <group name="General">
+    <entry name="WallpaperPath" type="String"><default></default></entry>
+    <entry name="PlaylistEnabled" type="Bool"><default>false</default></entry>
+    <entry name="Playlist" type="StringList"><default></default></entry>
+    <entry name="MenuItems" type="StringList"><default>pause,next,random,mute,ram,workshop,browse</default></entry>
+    <entry name="PlaylistMode" type="Int"><default>0</default></entry>
+    <entry name="PlaylistIntervalMin" type="Int"><default>30</default></entry>
+    <entry name="PlaylistShuffle" type="Bool"><default>false</default></entry>
+    <entry name="PlaylistSchedule" type="String"><default>[]</default></entry>
+    <entry name="PlaylistPauseWhenHidden" type="Bool"><default>true</default></entry>
+    <entry name="Fps" type="Int"><default>30</default></entry>
+    <entry name="Scaling" type="Int"><default>0</default></entry>
+    <entry name="Speed" type="Double"><default>1.0</default></entry>
+    <entry name="AudioEnabled" type="Bool"><default>false</default></entry>
+    <entry name="Volume" type="Int"><default>50</default></entry>
+    <entry name="AutoMuteOtherAudio" type="Bool"><default>true</default></entry>
+    <entry name="ActionFullscreenThis" type="Int"><default>2</default></entry>
+    <entry name="ActionFullscreenOther" type="Int"><default>2</default></entry>
+    <entry name="BorderlessCountsAsFullscreen" type="Bool"><default>true</default></entry>
+    <entry name="OnlyActiveFullscreen" type="Bool"><default>false</default></entry>
+    <entry name="ActionMaximizedThis" type="Int"><default>0</default></entry>
+    <entry name="ActionMaximizedOther" type="Int"><default>0</default></entry>
+    <entry name="ActionGameRunning" type="Int"><default>0</default></entry>
+    <entry name="GameAppIds" type="StringList"><default>steam_app_,gamescope</default></entry>
+    <entry name="ActionLocked" type="Int"><default>1</default></entry>
+    <entry name="ActionIdle" type="Int"><default>0</default></entry>
+    <entry name="ActionBattery" type="Int"><default>1</default></entry>
+    <entry name="AudioDevice" type="String"><default></default></entry>
+    <entry name="SpanScreens" type="Bool"><default>false</default></entry>
+    <entry name="IdleMinutes" type="Int"><default>10</default></entry>
+    <entry name="IgnoredApps" type="StringList"><default></default></entry>
+    <entry name="AppRules" type="String"><default>[]</default></entry>
+    <entry name="ResumeDelayMs" type="Int"><default>1500</default></entry>
+    <entry name="StopDelayMs" type="Int"><default>2000</default></entry>
+    <entry name="StoppedDisplay" type="Int"><default>0</default></entry>
+    <entry name="BackgroundColor" type="String"><default>#000000</default></entry>
+    <entry name="RenderMode" type="Int"><default>0</default></entry>
+    <entry name="Hwdec" type="String"><default>auto-safe</default></entry>
+    <entry name="VideoOutput" type="Int"><default>0</default></entry>
+    <entry name="WebMemoryMode" type="Int"><default>1</default></entry>
+    <entry name="SceneEngine" type="Int"><default>0</default></entry>
+    <entry name="SceneRenderScale" type="Double"><default>1.0</default></entry>
+    <entry name="SceneTextureLimit" type="Int"><default>0</default></entry>
+    <entry name="SceneShadows" type="Bool"><default>true</default></entry>
+    <entry name="VideoEngine" type="Int"><default>0</default></entry>
+    <entry name="SceneMouse" type="Bool"><default>false</default></entry>
+    <entry name="SceneDisableParticles" type="Bool"><default>false</default></entry>
+    <entry name="SceneDisableParallax" type="Bool"><default>false</default></entry>
+    <entry name="AudioReactive" type="Bool"><default>true</default></entry>
+    <entry name="MemoryLimitMb" type="Int"><default>0</default></entry>
+    <entry name="CpuLimitPercent" type="Int"><default>300</default></entry>
+    <entry name="PixelShift" type="Bool"><default>false</default></entry>
+    <entry name="PixelShiftMinutes" type="Int"><default>5</default></entry>
+    <entry name="IdleDimPercent" type="Int"><default>0</default></entry>
+    <entry name="AccentFromWallpaper" type="Bool"><default>true</default></entry>
+    <entry name="LockScreenSync" type="Bool"><default>false</default></entry>
+    <entry name="DebugOverlay" type="Bool"><default>false</default></entry>
+    <entry name="Crossfade" type="Bool"><default>true</default></entry>
+  </group>
+</kcfg>

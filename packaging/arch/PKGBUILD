@@ -1,0 +1,39 @@
+# Builds Mural from THIS checkout (no GitHub needed). From this folder run:
+#     makepkg -si          # build + install
+# Re-run it after pulling/editing to update. For `yay` updates from GitHub/AUR, see ../aur/PKGBUILD.
+pkgname=mural
+pkgver=0.8.1
+pkgrel=1
+pkgdesc="Wallpaper Engine for KDE Plasma (Wayland): video, scene and web wallpapers with Workshop browsing"
+arch=('x86_64')
+url="https://github.com/hythamjurdi/mural"
+license=('GPL-3.0-or-later' 'GPL-2.0-or-later')   # mural-scene + its scene renderer are GPL-2
+depends=(
+    'qt6-base' 'qt6-declarative' 'qt6-wayland' 'qt6-webengine' 'wayland'
+    'libplasma' 'plasma-workspace' 'kconfig'
+    'mpv' 'libpulse'
+    'vulkan-icd-loader' 'lz4' 'freetype2' 'ffmpeg'   # Mural's built-in scene renderer
+)
+makedepends=('cmake' 'ninja' 'git' 'vulkan-headers' 'eigen')
+optdepends=('steam: download wallpapers from the Workshop (install Wallpaper Engine through Steam/Proton)'
+            'linux-wallpaperengine-git: alternative scene renderer (only used if you pick it)')
+provides=('mural')
+conflicts=('mural-git')
+
+prepare() {
+    # Third-party sources for the scene renderer, at pinned versions (about 100 MB, downloaded once)
+    "$startdir/../../scripts/fetch-scene-deps.sh" "$startdir/scene-deps"
+}
+
+build() {
+    cmake -S "$startdir/../.." -B build -G Ninja \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX=/usr \
+        -DCMAKE_INSTALL_LIBDIR=lib \
+        -DMURAL_SCENE_DEPS_DIR="$startdir/scene-deps"
+    cmake --build build
+}
+
+package() {
+    DESTDIR="$pkgdir" cmake --install build
+}

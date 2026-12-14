@@ -1,0 +1,152 @@
+#pragma once
+
+#include <QtQuick/QQuickFramebufferObject>
+#include <QtCore/QLoggingCategory>
+#include <QtCore/QTimer>
+#include <QtGui/QMouseEvent>
+#include <QtGui/QHoverEvent>
+
+#include <atomic>
+#include <optional>
+
+#include "SceneWallpaper.hpp"
+
+Q_DECLARE_LOGGING_CATEGORY(wekdeScene)
+
+namespace scenebackend
+{
+
+class SceneObject : public QQuickItem {
+    Q_OBJECT
+    Q_PROPERTY(QUrl source READ source WRITE setSource NOTIFY sourceChanged)
+    Q_PROPERTY(QUrl assets READ assets WRITE setAssets)
+    Q_PROPERTY(int fps READ fps WRITE setFps NOTIFY fpsChanged)
+    Q_PROPERTY(int fillMode READ fillMode WRITE setFillMode NOTIFY fillModeChanged)
+    Q_PROPERTY(float speed READ speed WRITE setSpeed NOTIFY speedChanged)
+    Q_PROPERTY(float volume READ volume WRITE setVolume NOTIFY volumeChanged)
+    Q_PROPERTY(bool muted READ muted WRITE setMuted)
+    Q_PROPERTY(bool cachePasses READ cachePasses WRITE setCachePasses)
+    Q_PROPERTY(bool shareGpu READ shareGpu WRITE setShareGpu)
+    Q_PROPERTY(bool mirrorScene READ mirrorScene WRITE setMirrorScene)
+    Q_PROPERTY(QString userProperties READ userProperties WRITE setUserProperties NOTIFY
+                   userPropertiesChanged)
+    // Mural: render at a fraction of the item's pixel size and let Qt scale it up (saves GPU)
+    Q_PROPERTY(double renderScale READ renderScale WRITE setRenderScale NOTIFY renderScaleChanged)
+public:
+    constexpr static std::string_view CACHE_DIR { "wescene-renderer" };
+    static std::string                GetDefaultCachePath();
+
+    enum FillMode
+    {
+        STRETCH,
+        ASPECTFIT,
+        ASPECTCROP
+    };
+    Q_ENUM(FillMode)
+
+    QUrl source() const;
+    QUrl assets() const;
+    void setSource(const QUrl& source);
+    void setAssets(const QUrl& assets);
+
+    int     fps() const;
+    int     fillMode() const;
+    float   speed() const;
+    float   volume() const;
+    bool    muted() const;
+    bool    cachePasses() const;
+    bool    shareGpu() const;
+    bool    mirrorScene() const;
+    QString userProperties() const;
+    double  renderScale() const { return m_render_scale; }
+    void    setRenderScale(double v) {
+        v = v < 0.25 ? 0.25 : v > 1.0 ? 1.0 : v;
+        if (v == m_render_scale) return;
+        m_render_scale = v;
+        Q_EMIT renderScaleChanged();
+    }
+
+    void setFps(int);
+    void setFillMode(int);
+    void setSpeed(float);
+    void setVolume(float);
+    void setMuted(bool);
+    void setCachePasses(bool);
+    void setShareGpu(bool);
+    void setMirrorScene(bool);
+    void setUserProperties(const QString&);
+
+    // debug
+    bool vulkanValid() const;
+    void enableVulkanValid();
+    void enableGenGraphviz();
+
+    Q_INVOKABLE void setAcceptMouse(bool);
+    Q_INVOKABLE void setAcceptHover(bool);
+    // Send the neutral pointer (screen centre) so parallax eases back when the
+    // desktop mouse hook is detached.
+    Q_INVOKABLE void centerPointer();
+    // Mural: mouse forwarded from the desktop (0..1 of the item)
+    Q_INVOKABLE void pointer(double x, double y);
+    Q_INVOKABLE void click(double x, double y);
+    Q_INVOKABLE bool needsResize() const;
+
+protected:
+    void itemChange(ItemChange change, const ItemChangeData& value) override;
+    void mousePressEvent(QMouseEvent* event) override;
+    void mouseReleaseEvent(QMouseEvent* event) override;
+    void mouseMoveEvent(QMouseEvent* event) override;
+    void hoverMoveEvent(QHoverEvent* event) override;
+
+public slots:
+    void resizeFb();
+    void play();
+    void pause();
+
+signals:
+    void sourceChanged();
+    void fpsChanged();
+    void fillModeChanged();
+    void speedChanged();
+    void volumeChanged();
+    void userPropertiesChanged();
+    void firstFrame();
+    void renderScaleChanged();
+
+private:
+    QSize requestedRenderExtent() const;
+
+    QUrl m_source;
+    QUrl m_assets;
+
+    int     m_fps { 15 };
+    int     m_fillMode { FillMode::ASPECTCROP };
+    float   m_speed { 1.0f };
+    float   m_volume { 1.0f };
+    bool    m_muted { false };
+    bool    m_cachePasses { true };
+    bool    m_share_gpu { true };
+    bool    m_mirror_scene { false };
+    QString m_userProperties;
+    double  m_render_scale { 1.0 };
+
+public:
+    static void on_update(void* ctx);
+
+    explicit SceneObject(QQuickItem* parent = nullptr);
+    virtual ~SceneObject();
+
+private:
+    void                   setScenePropertyQurl(std::string_view, QUrl);
+    bool                   m_inited { false };
+    bool                   m_enable_valid { false };
+    std::atomic<QSize>     m_submittedExtent { QSize() };
+    std::optional<QPointF> m_mousePress;
+
+    std::shared_ptr<wallpaper::SceneWallpaper> m_scene { nullptr };
+
+protected:
+    QSGNode* updatePaintNode(QSGNode*, UpdatePaintNodeData*);
+};
+
+} // namespace scenebackend

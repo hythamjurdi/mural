@@ -1,0 +1,45 @@
+# mural-git: builds the latest commit from GitHub. Once this is on the AUR (or in a local
+# repo) `yay -Syu --devel` keeps it updated. Push the project to github.com/hythamjurdi/mural first.
+pkgname=mural-git
+pkgver=0.1.0.r0.g0000000
+pkgrel=1
+pkgdesc="Wallpaper Engine for KDE Plasma (Wayland): video, scene and web wallpapers with Workshop browsing"
+arch=('x86_64')
+url="https://github.com/hythamjurdi/mural"
+license=('GPL-3.0-or-later' 'GPL-2.0-or-later')
+depends=(
+    'qt6-base' 'qt6-declarative' 'qt6-wayland' 'qt6-webengine' 'wayland'
+    'libplasma' 'plasma-workspace' 'kconfig'
+    'mpv' 'libpulse'
+    'vulkan-icd-loader' 'lz4' 'freetype2' 'ffmpeg'
+)
+makedepends=('cmake' 'ninja' 'git' 'vulkan-headers' 'eigen')
+optdepends=('steam: download wallpapers from the Workshop (install Wallpaper Engine through Steam/Proton)'
+            'linux-wallpaperengine-git: alternative scene renderer (only used if you pick it)')
+provides=('mural')
+conflicts=('mural')
+source=("mural::git+https://github.com/hythamjurdi/mural.git")
+sha256sums=('SKIP')
+
+pkgver() {
+    cd mural
+    printf "%s" "$(git describe --long --tags 2>/dev/null | sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g' \
+        || printf '0.1.0.r%s.g%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)")"
+}
+
+prepare() {
+    mural/scripts/fetch-scene-deps.sh "$srcdir/scene-deps"
+}
+
+build() {
+    cmake -S mural -B build -G Ninja \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX=/usr \
+        -DCMAKE_INSTALL_LIBDIR=lib \
+        -DMURAL_SCENE_DEPS_DIR="$srcdir/scene-deps"
+    cmake --build build
+}
+
+package() {
+    DESTDIR="$pkgdir" cmake --install build
+}

@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# mural-rescue — get a normal desktop back if a wallpaper ever misbehaves.
+#   1. backs up your Plasma desktop config
+#   2. turns on Mural safe mode (no renderer will start)
+#   3. switches every screen back to Plasma's image wallpaper (if plasmashell is running)
+# Undo:  muralctl enable   and turn safe mode off in the Mural app (Settings) or:
+#        kwriteconfig6 --file mural/mural.conf --group Render --key SafeMode false
+set -uo pipefail
+
+CFG="${XDG_CONFIG_HOME:-$HOME/.config}"
+BACKUPS="$CFG/mural/backups"
+mkdir -p "$BACKUPS"
+stamp=$(date +%Y%m%d-%H%M%S)
+
+if [[ -f "$CFG/plasma-org.kde.plasma.desktop-appletsrc" ]]; then
+    cp -a "$CFG/plasma-org.kde.plasma.desktop-appletsrc" "$BACKUPS/plasma-org.kde.plasma.desktop-appletsrc.$stamp"
+    echo "Backed up Plasma desktop config to $BACKUPS/plasma-org.kde.plasma.desktop-appletsrc.$stamp"
+fi
+[[ -f "$CFG/mural/mural.conf" ]] && cp -a "$CFG/mural/mural.conf" "$BACKUPS/mural.conf.$stamp"
+
+# Safe mode: every running Mural wallpaper reacts to this immediately.
+if command -v kwriteconfig6 >/dev/null; then
+    kwriteconfig6 --file "$CFG/mural/mural.conf" --group Render --key SafeMode true
+else
+    mkdir -p "$CFG/mural"
+    printf '[Render]\nSafeMode=true\n' >> "$CFG/mural/mural.conf"
+fi
+echo "Mural safe mode is ON."
+
+# Kill any renderer that might still be around.
+pkill -f '/usr/lib/mural/mural-web' 2>/dev/null || true
+pkill -f 'mpv .*--title=mural' 2>/dev/null || true
+
+if busctl --user status org.kde.plasmashell >/dev/null 2>&1; then
+    busctl --user call org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell evaluateScript s \
+        "desktops().forEach(function(d){ d.wallpaperPlugin = 'org.kde.image'; });" >/dev/null \
+        && echo "Switched every screen back to Plasma's image wallpaper."
+else
+    echo "plasmashell isn't running. Edit $CFG/plasma-org.kde.plasma.desktop-appletsrc and set"
+    echo "  wallpaperplugin=org.kde.image   in each [Containments][N] section, then run: plasmashell --replace &"
+fi

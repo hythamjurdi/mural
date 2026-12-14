@@ -1,0 +1,17 @@
+build/
+*.user
+/packaging/arch/src/
+/packaging/arch/pkg/
+/packaging/arch/*.pkg.tar.*
+/packaging/aur/src/
+/packaging/aur/pkg/
+/packaging/aur/mural/
+diag.txt
+scene-log.txt
+packaging/arch/scene-deps/
+third_party/scene-renderer/deps/
+.debug-tmp/
+# local, not part of the project
+.mural-diag/
+Claude outputs/
+.mural-sync.tgz

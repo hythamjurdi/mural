@@ -1,0 +1,405 @@
+#include "WPShaderValueUpdater.hpp"
+#include "Eigen/src/Core/Matrix.h"
+#include "Eigen/src/Geometry/Transform.h"
+#include "Scene/Scene.h"
+#include "SpriteAnimation.hpp"
+#include "SpecTexs.hpp"
+#include "Core/ArrayHelper.hpp"
+#include "Utils/Algorism.h"
+
+#include <Eigen/Dense>
+#include <Eigen/Geometry>
+#include <iostream>
+#include <chrono>
+#include <ctime>
+#include <numeric>
+
+using namespace wallpaper;
+using namespace Eigen;
+
+namespace
+{
+template<usize N>
+void ReduceSpectrum(const std::array<float, 64>& source, std::array<float, N>& target) {
+    constexpr usize group = 64 / N;
+    auto            first = source.begin();
+    for (auto& band : target) {
+        band = *std::max_element(first, first + group);
+        first += group;
+    }
+}
+} // namespace
+
+void WPShaderValueUpdater::FrameBegin() {
+    if (m_audio_monitor) {
+        m_audio_spectrum = m_audio_monitor->latest();
+        ReduceSpectrum(m_audio_spectrum.left, m_audio16[0]);
+        ReduceSpectrum(m_audio_spectrum.right, m_audio16[1]);
+        ReduceSpectrum(m_audio_spectrum.left, m_audio32[0]);
+        ReduceSpectrum(m_audio_spectrum.right, m_audio32[1]);
+    }
+    if (! m_audio_updates.empty()) {
+        audio::Spectrum16 average;
+        for (usize i = 0; i < average.size(); ++i)
+            average[i] = (m_audio16[0][i] + m_audio16[1][i]) * 0.5f;
+        for (const auto& update : m_audio_updates)
+            update(average, static_cast<float>(m_scene->frameTime));
+    }
+    /*
+        using namespace std::chrono;
+        auto nowTime = system_clock::to_time_t(system_clock::now());
+        auto cTime   = std::localtime(&nowTime);
+        m_dayTime =
+            (((cTime->tm_hour * 60) + cTime->tm_min) * 60 + cTime->tm_sec) / (24.0f * 60.0f
+       * 60.0f);
+    */
+    double new_time    = m_mouseDelayedTime + m_scene->frameTime;
+    new_time           = new_time > m_parallax.delay ? m_parallax.delay : new_time;
+    m_mouseDelayedTime = new_time;
+    double t           = new_time / m_parallax.delay;
+    m_mousePos         = std::array { (float)algorism::lerp(t, m_mousePos[0], m_mousePosInput[0]),
+                                      (float)algorism::lerp(t, m_mousePos[1], m_mousePosInput[1]) };
+    if (m_script_host) {
+        if (! m_audio_monitor && m_script_host->WantsAudio())
+            m_audio_monitor = audio::AudioSpectrumMonitor::Acquire();
+        WPSceneScriptHost::Audio a { m_audio16[0].data(), m_audio16[1].data(), m_audio32[0].data(),
+                                     m_audio32[1].data(), m_audio_spectrum.left.data(),
+                                     m_audio_spectrum.right.data() };
+        std::array<double, 2> world {};
+        bool                  have_world = false;
+        if (WPSceneScriptHost::MouseEnabled() && m_scene->activeCamera) {
+            const Eigen::Matrix4d vp = m_scene->activeCamera->GetViewProjectionMatrix();
+            const auto            lu = vp.fullPivLu();
+            if (lu.isInvertible()) {
+                const Eigen::Vector4d p = lu.solve(Eigen::Vector4d(
+                    2.0 * m_mousePos[0] - 1.0, 1.0 - 2.0 * m_mousePos[1], 0.0, 1.0));
+                if (std::abs(p.w()) > 1e-12) {
+                    world      = { p.x() / p.w(), p.y() / p.w() };
+                    have_world = true;
+                }
+            }
+        }
+        if (m_3d && m_3d->HasCamera()) m_script_host->SetCamera(m_3d->CameraState());
+        m_script_host->Update(m_scene->frameTime,
+                              m_scene->elapsingTime,
+                              m_mousePos,
+                              m_screen_size,
+                              m_audio_monitor ? &a : nullptr,
+                              have_world ? &world : nullptr);
+        std::array<double, 9> cam;
+        if (m_3d && m_script_host->TakeCameraOverride(cam)) m_3d->SetScriptCamera(cam);
+    }
+    if (m_3d) m_3d->FrameBegin(*m_scene, m_scene->frameTime);
+    for (auto& update : m_text_updates) update();
+}
+
+void WPShaderValueUpdater::FrameEnd() {}
+
+void WPShaderValueUpdater::MouseInput(double x, double y) {
+    using namespace std::chrono;
+
+    auto   now_time = steady_clock::now();
+    double new_time = m_mouseDelayedTime -
+                      duration_cast<duration<double>>(now_time - m_last_mouse_input_time).count();
+    m_mouseDelayedTime = new_time < 0.0f ? 0.0f : new_time;
+
+    m_mousePosInput[0] = (float)x;
+    m_mousePosInput[1] = (float)y;
+
+    m_last_mouse_input_time = now_time;
+}
+
+void WPShaderValueUpdater::InitUniforms(SceneNode* pNode, const ExistsUniformOp& existsOp) {
+    m_nodeUniformInfoMap[pNode] = WPUniformInfo();
+    auto& info                  = m_nodeUniformInfoMap[pNode];
+    info.has_MI                 = existsOp(G_MI);
+    info.has_M                  = existsOp(G_M);
+    info.has_AM                 = existsOp(G_AM);
+    info.has_MVP                = existsOp(G_MVP);
+    info.has_MVPI               = existsOp(G_MVPI);
+    info.has_ETVP               = existsOp(G_ETVP);
+    info.has_ETVPI              = existsOp(G_ETVPI);
+
+    info.has_VP = existsOp(G_VP);
+
+    info.has_BONES            = existsOp(G_BONES);
+    info.has_TIME             = existsOp(G_TIME);
+    info.has_DAYTIME          = existsOp(G_DAYTIME);
+    info.has_POINTERPOSITION  = existsOp(G_POINTERPOSITION);
+    info.has_PARALLAXPOSITION = existsOp(G_PARALLAXPOSITION);
+    if (info.has_POINTERPOSITION || info.has_PARALLAXPOSITION) m_pointer_uniform_used = true;
+    info.has_TEXELSIZE     = existsOp(G_TEXELSIZE);
+    info.has_TEXELSIZEHALF = existsOp(G_TEXELSIZEHALF);
+    info.has_SCREEN        = existsOp(G_SCREEN);
+    info.has_LP            = existsOp(G_LP);
+    info.has_EYE           = existsOp("g_EyePosition");
+    info.has_NMM           = existsOp("g_NormalModelMatrix");
+    info.has_MLIGHTS       = existsOp("g_MuralLightPos");
+    info.has_VIEWAXES      = existsOp("g_ViewUp") || existsOp("g_ViewRight");
+    info.has_AMBIENT       = existsOp("g_LightAmbientColor");
+    info.has_SHADOW        = existsOp("g_MuralShadowViews") || existsOp("g_MuralShadowRects");
+    info.has_LCR           = existsOp("g_LightsColorRadius");
+    for (usize i = 0; i < WE_AUDIO_SPECTRUM_NAMES.size(); ++i) {
+        for (usize ch = 0; ch < WE_AUDIO_SPECTRUM_NAMES[i].size(); ++ch) {
+            info.has_audio[i][ch] = existsOp(WE_AUDIO_SPECTRUM_NAMES[i][ch]);
+            if (info.has_audio[i][ch] && ! m_audio_monitor)
+                m_audio_monitor = audio::AudioSpectrumMonitor::Acquire();
+        }
+    }
+
+    std::accumulate(begin(info.texs), end(info.texs), 0, [&existsOp](uint index, auto& value) {
+        value.has_resolution = existsOp(WE_GLTEX_RESOLUTION_NAMES[index]);
+        value.has_mipmap     = existsOp(WE_GLTEX_MIPMAPINFO_NAMES[index]);
+        return index + 1;
+    });
+}
+
+void WPShaderValueUpdater::UpdateUniforms(SceneNode* pNode, sprite_map_t& sprites,
+                                          const UpdateUniformOp& updateOp) {
+    if (! pNode->Mesh()) return;
+
+    pNode->UpdateTrans();
+
+    const SceneCamera* camera;
+    std::string_view   cam_name = pNode->Camera();
+    if (! pNode->Camera().empty()) {
+        auto it = m_scene->cameras.find(std::string(cam_name));
+        camera  = it == m_scene->cameras.end() ? nullptr : it->second.get();
+    } else
+        camera = m_scene->activeCamera;
+
+    if (! camera) return;
+
+    auto* material = pNode->Mesh()->Material();
+    if (! material) return;
+    // auto& shadervs = material->customShader.updateValueList;
+    // const auto& valueSet = material->customShader.valueSet;
+
+    assert(exists(m_nodeUniformInfoMap, pNode));
+    const auto& info = m_nodeUniformInfoMap[pNode];
+
+    bool hasNodeData = exists(m_nodeDataMap, pNode);
+    if (hasNodeData) {
+        auto& nodeData = m_nodeDataMap.at(pNode);
+        for (const auto& el : nodeData.renderTargets) {
+            if (m_scene->renderTargets.count(el.second) == 0) continue;
+            const auto& rt = m_scene->renderTargets[el.second];
+
+            const auto& unifrom_tex = info.texs[el.first];
+
+            if (unifrom_tex.has_resolution) {
+                std::array<i32, 4> resolution_uint({ rt.width, rt.height, rt.width, rt.height });
+                updateOp(WE_GLTEX_RESOLUTION_NAMES[el.first],
+                         ShaderValue(array_cast<float>(resolution_uint)));
+            }
+            if (unifrom_tex.has_mipmap) {
+                updateOp(WE_GLTEX_MIPMAPINFO_NAMES[el.first], (float)rt.mipmap_level);
+            }
+        }
+        if (const auto* bones = m_3d && info.has_BONES ? m_3d->BonesFor(pNode) : nullptr) {
+            updateOp(G_BONES, std::span<const float> { bones->data(), bones->size() });
+        } else if (nodeData.puppet_layer.hasPuppet() && info.has_BONES) {
+            auto data = nodeData.puppet_layer.genFrame(m_scene->frameTime);
+            updateOp(G_BONES, std::span<const float> { data[0].data(), data.size() * 16 });
+        }
+    }
+
+    bool reqMI    = info.has_MI;
+    bool reqM     = info.has_M || info.has_NMM;
+    bool reqAM    = info.has_AM;
+    bool reqMVP   = info.has_MVP;
+    bool reqMVPI  = info.has_MVPI;
+    bool reqETVP  = info.has_ETVP;
+    bool reqETVPI = info.has_ETVPI;
+
+    Matrix4d viewProTrans = camera->GetViewProjectionMatrix();
+
+    if (info.has_VP) {
+        updateOp(G_VP, ShaderValue::fromMatrix(viewProTrans));
+    }
+    if (reqM || reqMVP || reqMI || reqMVPI) {
+        Matrix4d modelTrans = pNode->ModelTrans();
+        if (hasNodeData) {
+            const auto& nodeData = m_nodeDataMap.at(pNode);
+            if (nodeData.useIdentityModelTransform) {
+                modelTrans.setIdentity();
+            } else if (m_parallax.enable && cam_name != "effect") {
+                const Vector3f nodePos = modelTrans.block<3, 1>(0, 3).cast<float>();
+                Vector2f       depth(&nodeData.parallaxDepth[0]);
+                Vector2f       ortho { (float)m_scene->ortho[0], (float)m_scene->ortho[1] };
+                // flip mouse y axis
+                Vector2f mouseVec =
+                    Scaling(1.0f, -1.0f) * (Vector2f { 0.5f, 0.5f } - Vector2f(&m_mousePos[0]));
+                mouseVec        = mouseVec.cwiseProduct(ortho) * m_parallax.mouseinfluence;
+                Vector3f camPos = camera->GetPosition().cast<float>();
+                Vector2f paraVec =
+                    (nodePos.head<2>() - camPos.head<2>() + mouseVec).cwiseProduct(depth) *
+                    m_parallax.amount;
+                modelTrans =
+                    Affine3d(Translation3d(Vector3d(paraVec.x(), paraVec.y(), 0.0f))).matrix() *
+                    modelTrans;
+            }
+        }
+
+        if (reqM) updateOp(G_M, ShaderValue::fromMatrix(modelTrans));
+        if (info.has_NMM) {
+            // std140 mat3: three columns padded to vec4
+            // inverse transpose, scaled back to unit size: tangents are transformed by it too
+            // and must stay about as long as the (normalized) normal
+            const Matrix3d m3  = modelTrans.block<3, 3>(0, 0);
+            const double   det = std::abs(m3.determinant());
+            Matrix3d       n   = det > 1e-30 ? Matrix3d(m3.inverse().transpose()) : Matrix3d::Identity();
+            if (det > 1e-30) n *= std::cbrt(det);
+            std::array<float, 12> nm {};
+            for (int c = 0; c < 3; c++)
+                for (int r = 0; r < 3; r++) nm[c * 4 + r] = (float)n(r, c);
+            updateOp("g_NormalModelMatrix", nm);
+        }
+        if (reqAM) updateOp(G_AM, ShaderValue::fromMatrix(modelTrans));
+        if (reqMI) updateOp(G_MI, ShaderValue::fromMatrix(modelTrans.inverse()));
+        if (reqMVP) {
+            Matrix4d mvpTrans = viewProTrans * modelTrans;
+            updateOp(G_MVP, ShaderValue::fromMatrix(mvpTrans));
+            if (reqMVPI) updateOp(G_MVPI, ShaderValue::fromMatrix(mvpTrans.inverse()));
+        }
+        if (reqETVP || reqETVPI) {
+            /*
+            Vector3d nodePos = pNode->Translate().cast<double>();
+            nodePos.z()      = 1.0f;
+            Matrix4d etvpTrans =
+                viewProTrans * modelTrans * Affine3d(Eigen::Scaling(nodePos)).matrix();
+            if (reqETVPI) updateOp(G_ETVP, ShaderValue::fromMatrix(etvpTrans));
+            if (reqETVPI) updateOp(G_ETVPI, ShaderValue::fromMatrix(etvpTrans.inverse()));
+            */
+        }
+    }
+
+    //	g_EffectTextureProjectionMatrix
+    // shadervs.push_back({"g_EffectTextureProjectionMatrixInverse",
+    // ShaderValue::ValueOf(Eigen::Matrix4f::Identity())});
+    if (info.has_TIME) updateOp(G_TIME, (float)m_scene->elapsingTime);
+
+    if (info.has_DAYTIME) updateOp(G_DAYTIME, (float)m_dayTime);
+
+    for (usize ch = 0; ch < WE_AUDIO_SPECTRUM_NAMES[0].size(); ++ch) {
+        if (info.has_audio[0][ch]) updateOp(WE_AUDIO_SPECTRUM_NAMES[0][ch], m_audio16[ch]);
+        if (info.has_audio[1][ch]) updateOp(WE_AUDIO_SPECTRUM_NAMES[1][ch], m_audio32[ch]);
+        if (info.has_audio[2][ch]) {
+            updateOp(WE_AUDIO_SPECTRUM_NAMES[2][ch],
+                     ch == 0 ? m_audio_spectrum.left : m_audio_spectrum.right);
+        }
+    }
+
+    if (info.has_POINTERPOSITION) updateOp(G_POINTERPOSITION, m_mousePos);
+
+    if (m_script_host) {
+        if (const auto* list = m_script_host->UniformsFor(pNode)) {
+            for (const auto& [name, values] : *list)
+                updateOp(name, ShaderValue(std::span<const float>(values.data(), values.size())));
+        }
+    }
+
+    if (info.has_TEXELSIZE) updateOp(G_TEXELSIZE, m_texelSize);
+
+    if (info.has_TEXELSIZEHALF)
+        updateOp(G_TEXELSIZEHALF, std::array { m_texelSize[0] / 2.0f, m_texelSize[1] / 2.0f });
+
+    if (info.has_SCREEN)
+        updateOp(G_SCREEN,
+                 std::array<float, 3> {
+                     m_screen_size[0], m_screen_size[1], m_screen_size[0] / m_screen_size[1] });
+
+    if (info.has_PARALLAXPOSITION) {
+        Vector2f para =
+            Vector2f { 0.5f, 0.5f } +
+            (Scaling(1.0f, -1.0f) * (Vector2f(&m_mousePos[0])) - Vector2f { 0.5f, 0.5f }) *
+                m_parallax.mouseinfluence;
+        updateOp(G_PARALLAXPOSITION, std::array { para[0], para[1] });
+    }
+
+    for (auto& [i, sp] : sprites) {
+        const auto& f      = sp.GetAnimateFrame(m_scene->frameTime);
+        auto        grot   = WE_GLTEX_ROTATION_NAMES[i];
+        auto        gtrans = WE_GLTEX_TRANSLATION_NAMES[i];
+        updateOp(grot, std::array { f.xAxis[0], f.xAxis[1], f.yAxis[0], f.yAxis[1] });
+        updateOp(gtrans, std::array { f.x, f.y });
+    }
+
+    if (camera->UsesLookAt()) {
+        if (info.has_EYE) {
+            const Vector3d e = camera->Eye();
+            updateOp("g_EyePosition", std::array { (float)e.x(), (float)e.y(), (float)e.z() });
+        }
+        if (info.has_VIEWAXES) {
+            const Vector3d f = camera->GetDirection();
+            Vector3d       r = f.cross(camera->Up());
+            if (r.squaredNorm() < 1e-12) r = Vector3d::UnitX();
+            r.normalize();
+            const Vector3d u = r.cross(f);
+            updateOp("g_ViewRight", std::array { (float)r.x(), (float)r.y(), (float)r.z() });
+            updateOp("g_ViewUp", std::array { (float)u.x(), (float)u.y(), (float)u.z() });
+            updateOp("g_ViewForward", std::array { (float)f.x(), (float)f.y(), (float)f.z() });
+        }
+    }
+    if (info.has_AMBIENT && m_3d) {
+        if (const auto* a = m_3d->Ambient())
+            updateOp("g_LightAmbientColor", std::array { a->x(), a->y(), a->z() });
+    }
+    if (info.has_SHADOW && m_3d) {
+        updateOp("g_MuralShadowViews", m_3d->ShadowViews());
+        updateOp("g_MuralShadowRects", m_3d->ShadowRects());
+        updateOp("g_MuralShadowParams", m_3d->ShadowParams());
+        updateOp("g_MuralShadowInfo", m_3d->ShadowInfo());
+        updateOp("g_MuralShadowCascades", m_3d->ShadowCascades());
+        updateOp("g_MuralShadowEye", m_3d->ShadowEye());
+    }
+    if (info.has_MLIGHTS && m_3d) {
+        updateOp("g_MuralLightPos", m_3d->LightPos());
+        updateOp("g_MuralLightColor", m_3d->LightColor());
+        updateOp("g_MuralLightSpot", m_3d->LightSpot());
+    }
+
+    if (info.has_LCR) {
+        std::array<float, 16> cr { 0 };
+        uint                  i = 0;
+        for (auto& l : m_scene->lights) {
+            if (i == 4) break;
+            if (! l->node() || ! l->node()->Visible()) continue;
+            const Vector3f c = l->color() * l->intensity();
+            for (int k = 0; k < 3; k++) cr[i * 4 + k] = c[k];
+            cr[i * 4 + 3] = l->radius();
+            i++;
+        }
+        updateOp("g_LightsColorRadius", cr);
+    }
+    if (info.has_LP) {
+        std::array<float, 16> lights { 0 };
+        std::array<float, 12> lights_color { 0 };
+        uint                  i = 0;
+        for (auto& l : m_scene->lights) {
+            if (i == 4) break;
+            assert(l->node() != nullptr);
+            l->node()->UpdateTrans();
+            const Vector3f trans = l->node()->ModelTrans().block<3, 1>(0, 3).cast<float>();
+            std::copy(trans.begin(), trans.end(), lights.begin() + i * 4);
+            if (i < 3) {
+                const auto& color = l->premultipliedColor();
+                std::copy(color.begin(), color.end(), lights_color.begin() + i * 4);
+            }
+            i++;
+        }
+        updateOp(G_LP, lights);
+        updateOp(G_LCP, lights_color);
+    }
+}
+
+void WPShaderValueUpdater::SetNodeData(void* nodeAddr, const WPShaderValueData& data) {
+    m_nodeDataMap[nodeAddr] = data;
+}
+
+void WPShaderValueUpdater::AddAudioUpdate(AudioUpdate update) {
+    if (! m_audio_monitor) m_audio_monitor = audio::AudioSpectrumMonitor::Acquire();
+    m_audio_updates.push_back(std::move(update));
+}
+
+void WPShaderValueUpdater::SetTexelSize(float x, float y) { m_texelSize = { x, y }; }

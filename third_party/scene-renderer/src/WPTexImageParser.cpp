@@ -1,0 +1,602 @@
+#include <cstdlib>
+#include "WPTexImageParser.hpp"
+
+#include <optional>
+
+#include "Type.hpp"
+#include "WPCommon.hpp"
+#include <cstdint>
+#include <lz4.h>
+
+#include "SpriteAnimation.hpp"
+#include "Utils/Algorism.h"
+#include "Fs/VFS.h"
+#include "Utils/BitFlags.hpp"
+#include "WPUserProperties.hpp"
+
+#define STB_IMAGE_IMPLEMENTATION
+#include <stb_image.h>
+
+#include <cstring>
+#include <iostream>
+#include <string_view>
+
+using namespace wallpaper;
+
+enum class WPTexFlagEnum : uint32_t
+{
+    // true for no bilinear
+    noInterpolation = 0,
+    // true for no repeat
+    clampUVs = 1,
+    sprite   = 2,
+    video    = 5,
+
+    compo1 = 20,
+    compo2 = 21,
+    compo3 = 22
+};
+using WPTexFlags = BitFlags<WPTexFlagEnum>;
+
+namespace
+{
+char* Lz4Decompress(const char* src, int size, int decompressed_size) {
+    char* dst       = new char[(usize)decompressed_size];
+    int   load_size = LZ4_decompress_safe(src, dst, size, decompressed_size);
+    if (load_size < decompressed_size) {
+        LOG_ERROR("lz4 decompress failed");
+        delete[] dst;
+        return nullptr;
+    }
+    return dst;
+}
+
+TextureFormat ToTexFormate(int type) {
+    /*
+        type
+        RGBA8888 = 0,
+        DXT5 = 4,
+        DXT3 = 6,
+        DXT1 = 7,
+        RG88 = 8,
+        R8 = 9,
+    */
+    switch (type) {
+    case 0: return TextureFormat::RGBA8;
+    case 4: return TextureFormat::BC3;
+    case 6: return TextureFormat::BC2;
+    case 7: return TextureFormat::BC1;
+    case 8: return TextureFormat::RG8;
+    case 9: return TextureFormat::R8;
+    default:
+        LOG_ERROR("ERROR::ToTexFormate Unkown image type: %d", type);
+        return TextureFormat::RGBA8;
+    }
+}
+void LoadHeader(fs::IBinaryStream& file, ImageHeader& header) {
+    header.extraHeader["texv"].val = ReadTexVesion(file);
+    header.extraHeader["texi"].val = ReadTexVesion(file);
+
+    header.format = ToTexFormate(file.ReadInt32());
+    WPTexFlags flags(file.ReadUint32());
+    {
+        header.isSprite     = flags[WPTexFlagEnum::sprite];
+        header.sample.wrapS = header.sample.wrapT =
+            flags[WPTexFlagEnum::clampUVs] ? TextureWrap::CLAMP_TO_EDGE : TextureWrap::REPEAT;
+        header.sample.minFilter = header.sample.magFilter =
+            flags[WPTexFlagEnum::noInterpolation] ? TextureFilter::NEAREST : TextureFilter::LINEAR;
+        header.extraHeader["compo1"].val = flags[WPTexFlagEnum::compo1];
+        header.extraHeader["compo2"].val = flags[WPTexFlagEnum::compo2];
+        header.extraHeader["compo3"].val = flags[WPTexFlagEnum::compo3];
+        header.extraHeader["video"].val  = flags[WPTexFlagEnum::video];
+    }
+
+    /*
+        picture:
+        width, height --> pow of 2 (tex size)
+        mapw, maph    --> pic size
+        mips
+        mipw,miph     --> pow of 2
+
+        sprites:
+        width, height --> piece of sprite sheet
+        mapw, maph    --> same
+        1 mip
+        mipw,mimp     --> tex size
+    */
+
+    header.width  = file.ReadInt32();
+    header.height = file.ReadInt32();
+    // in sprite this mean one pic
+    header.mapWidth  = file.ReadInt32();
+    header.mapHeight = file.ReadInt32();
+
+    file.ReadInt32(); // unknown
+
+    header.extraHeader["texb"].val = ReadTexVesion(file);
+
+    header.count = file.ReadInt32();
+
+    if (header.extraHeader["texb"].val >= 3) header.type = static_cast<ImageType>(file.ReadInt32());
+    // TEXB0004 stores the number of conditional variants after the image format. Each variant
+    // names a user property value ({"condition":{"condition":"2","name":"skin"}}); the image
+    // sets of all variants follow one after another.
+    header.extraHeader["variants"].val = 0;
+    header.extraHeader["variant"].val  = -1;
+    if (header.extraHeader["texb"].val >= 4) {
+        const i32 variants = file.ReadInt32();
+        if (variants > 0 && variants < 256) {
+            header.extraHeader["variants"].val = variants;
+            i32 chosen                         = -1;
+            for (i32 i = 0; i < variants; i++) {
+                file.ReadInt32();
+                const i32 id = file.ReadInt32();
+                file.ReadInt32();
+                const std::string cond = file.ReadStr();
+                if (chosen >= 0 || g_currentUserProperties == nullptr) continue;
+                try {
+                    const auto j = nlohmann::json::parse(cond);
+                    if (! j.contains("condition") || ! j.at("condition").is_object()) continue;
+                    const auto& c    = j.at("condition");
+                    const auto  name = c.value("name", std::string());
+                    const auto  want = c.contains("condition") ? c.at("condition") : nlohmann::json();
+                    const auto  have = g_currentUserProperties->GetProperty(name);
+                    if (! have) continue;
+                    auto str = [](const nlohmann::json& v) {
+                        if (v.is_string()) return v.get<std::string>();
+                        if (v.is_number_float()) {
+                            const double d = v.get<double>();
+                            if (d == (double)(long long)d) return std::to_string((long long)d);
+                        }
+                        if (v.is_boolean()) return std::string(v.get<bool>() ? "1" : "0");
+                        return v.dump();
+                    };
+                    if (str(*have) == str(want)) chosen = id;
+                } catch (const nlohmann::json::exception&) {
+                }
+            }
+            header.extraHeader["variant"].val = chosen;
+        }
+    }
+}
+
+// Mural: after the default images of a conditional texture come the variants:
+// u32 1, u32 count, then per variant u32 1, u32 id, u32 0, u32 0, u32 width, u32 height,
+// u32 flags (bit 0: LZ4), u32 size, data (one mip level).
+static std::optional<ImageData> ReadVariant(fs::IBinaryStream& file, const ImageHeader& header,
+                                            i32 wanted) {
+    file.ReadInt32();
+    const i32 count = file.ReadInt32();
+    if (count <= 0 || count > 256) return std::nullopt;
+    for (i32 v = 0; v < count; v++) {
+        file.ReadInt32();
+        const i32 id = file.ReadInt32();
+        file.ReadInt32();
+        file.ReadInt32();
+        const i32 w     = file.ReadInt32();
+        const i32 h     = file.ReadInt32();
+        const i32 flags = file.ReadInt32();
+        const i32 size  = file.ReadInt32();
+        if (w <= 0 || h <= 0 || size < 0 || (isize)file.Tell() + size > file.Size())
+            return std::nullopt;
+        if (id != wanted) {
+            file.SeekCur(size);
+            continue;
+        }
+        std::vector<char> raw((usize)size);
+        if (file.Read(raw.data(), (usize)size) != (usize)size) return std::nullopt;
+        const i32 bw = (w + 3) / 4, bh = (h + 3) / 4;
+        i32       expect = 0;
+        switch (header.format) {
+        case TextureFormat::BC1: expect = bw * bh * 8; break;
+        case TextureFormat::BC2:
+        case TextureFormat::BC3: expect = bw * bh * 16; break;
+        case TextureFormat::RG8: expect = w * h * 2; break;
+        case TextureFormat::R8: expect = w * h; break;
+        default: expect = w * h * 4; break;
+        }
+        ImageData mip;
+        mip.width  = w;
+        mip.height = h;
+        if (flags & 1) {
+            char* out = Lz4Decompress(raw.data(), size, expect);
+            if (! out) return std::nullopt;
+            mip.data = ImageDataPtr((uint8_t*)out, [](uint8_t* p) {
+                delete[] (char*)p;
+            });
+            mip.size = expect;
+        } else {
+            auto* out = new uint8_t[(usize)size];
+            std::copy(raw.begin(), raw.end(), out);
+            mip.data = ImageDataPtr(out, [](uint8_t* p) {
+                delete[] p;
+            });
+            mip.size = size;
+        }
+        return mip;
+    }
+    return std::nullopt;
+}
+
+void SetHeaderPow2(ImageHeader& header, i32 mip_0_w, i32 mip_0_h) {
+    header.mipmap_pow2   = algorism::IsPowOfTwo((u32)mip_0_w) || algorism::IsPowOfTwo((u32)mip_0_h);
+    header.mipmap_larger = mip_0_w * mip_0_h > header.mapWidth * header.mapHeight;
+}
+
+// A video texture stores its MP4/WebM container as the payload of its single
+// mip. Walk the same image/mip layout the pixel loader reads and return where
+// that payload sits, without reading it. `file` must be positioned right after
+// LoadHeader().
+std::optional<EmbeddedVideo> LocateVideoPayload(fs::IBinaryStream& file, ImageHeader& header,
+                                                const std::string& path) {
+    if (header.count < 1) return std::nullopt;
+    if (file.ReadInt32() < 1) return std::nullopt; // mip count
+    const i32 width  = file.ReadInt32();
+    const i32 height = file.ReadInt32();
+    if (header.extraHeader["texb"].val > 1) {
+        const bool lz4 = file.ReadInt32() == 1;
+        file.ReadInt32();             // decompressed size
+        if (lz4) return std::nullopt; // never seen for video; would need inflating first
+    }
+    const i32 size = file.ReadInt32();
+    const idx at   = file.Tell();
+    if (width <= 0 || height <= 0 || size <= 0 || at < 0 || (isize)at + size > file.Size())
+        return std::nullopt;
+    return EmbeddedVideo { .path = path, .offset = (i64)at, .size = (i64)size };
+}
+
+constexpr std::string_view ALIAS_PREFIX = "_alias_";
+
+inline bool IsAliasTexture(const std::string& name) {
+    return name.compare(0, ALIAS_PREFIX.size(), ALIAS_PREFIX) == 0;
+}
+
+inline ImageHeader MakeFallbackHeader() {
+    ImageHeader header;
+    header.width     = 1;
+    header.height    = 1;
+    header.mapWidth  = 1;
+    header.mapHeight = 1;
+    header.format    = TextureFormat::RGBA8;
+    header.count     = 1;
+    return header;
+}
+
+inline std::shared_ptr<Image> MakeFallbackImage(const std::string& name) {
+    auto  img_ptr = std::make_shared<Image>();
+    auto& img     = *img_ptr;
+    img.key       = name;
+    img.header    = MakeFallbackHeader();
+
+    Image::Slot slot;
+    slot.width  = 1;
+    slot.height = 1;
+
+    ImageData mipmap;
+    mipmap.width  = 1;
+    mipmap.height = 1;
+    mipmap.size   = 4;
+    mipmap.data   = ImageDataPtr(new uint8_t[4] { 255, 255, 255, 255 }, [](uint8_t* p) {
+        delete[] p;
+    });
+    slot.mipmaps.push_back(std::move(mipmap));
+    img.slots.push_back(std::move(slot));
+    return img_ptr;
+}
+
+} // namespace
+
+void WPTexImageParser::AddGeneratedImage(std::shared_ptr<Image> image) {
+    m_generated_images.try_emplace(image->key, std::move(image));
+}
+
+std::shared_ptr<Image> WPTexImageParser::Parse(const std::string& name) {
+    if (const auto it = m_generated_images.find(name); it != m_generated_images.end()) {
+        return it->second;
+    }
+    if (name == "$muralvideo") {
+        // Mural: a video wallpaper (mural-scene --video): the file next to the generated scene
+        auto img = MakeFallbackImage(name);
+        std::fill_n(img->slots[0].mipmaps[0].data.get(), 4, (uint8_t)0);
+        img->header.sample.wrapS = img->header.sample.wrapT = TextureWrap::CLAMP_TO_EDGE;
+        img->header.sample.minFilter = img->header.sample.magFilter = TextureFilter::NEAREST;
+        const std::string path = "/assets/video";
+        auto              f    = m_vfs->Open(path);
+        if (f) img->header.video = EmbeddedVideo { .path = path, .offset = 0, .size = (i64)f->Size(), .yuv = true };
+        else LOG_ERROR("video wallpaper: %s is missing", path.c_str());
+        return img;
+    }
+    if (name == "$mediaThumbnail" || name == "$mediaPreviousThumbnail") {
+        // transparent until the renderer has album art to show
+        auto img = MakeFallbackImage(name);
+        std::fill_n(img->slots[0].mipmaps[0].data.get(), 4, (uint8_t)0);
+        img->header.media = name == "$mediaThumbnail" ? 1 : 2;
+        img->header.sample.wrapS = img->header.sample.wrapT = TextureWrap::CLAMP_TO_EDGE;
+        img->header.sample.minFilter = img->header.sample.magFilter = TextureFilter::LINEAR;
+        return img;
+    }
+    std::string path = "/assets/materials/" + name + ".tex";
+    if (IsAliasTexture(name) && ! m_vfs->Contains(path)) {
+        LOG_INFO("using fallback 1x1 white texture for \"%s\"", name.c_str());
+        return MakeFallbackImage(name);
+    }
+    std::shared_ptr<Image> img_ptr = std::make_shared<Image>();
+    auto&                  img     = *img_ptr;
+    img.key                        = name;
+    auto pfile                     = m_vfs->Open(path);
+    if (! pfile) {
+        LOG_ERROR("open tex \"%s\" failed", path.c_str());
+        return nullptr;
+    }
+    auto& file     = *pfile;
+    auto  startpos = file.Tell();
+    LoadHeader(file, img.header);
+    i32 variant = img.header.extraHeader["variant"].val;
+    if (variant < 0) {
+        const auto it = m_variants.find(name);
+        variant       = it == m_variants.end() ? -1 : it->second;
+    }
+    // textures are shared across reloads by key: a different variant is a different texture
+    if (variant > 0) img.key = name + "@variant" + std::to_string(variant);
+
+    if (img.header.extraHeader["video"].val) {
+        // The renderer decodes the video when it can; this transparent 1x1
+        // image is what the layer shows whenever it cannot.
+        auto fallback = MakeFallbackImage(name);
+        std::fill_n(fallback->slots[0].mipmaps[0].data.get(), 4, (uint8_t)0);
+        fallback->header.sample = img.header.sample;
+        if (auto video = LocateVideoPayload(file, img.header, path); video.has_value()) {
+            LOG_INFO(
+                "tex \"%s\" is a video texture (%lld bytes)", name.c_str(), (long long)video->size);
+            fallback->header.video = std::move(video);
+        } else {
+            LOG_ERROR("tex \"%s\" is flagged as video but its payload could not be located; "
+                      "using transparent fallback",
+                      name.c_str());
+        }
+        return fallback;
+    }
+
+    // image
+    i32 _image_count = img.header.count;
+    if (_image_count < 0) {
+        LOG_ERROR("invalid tex \"%s\": count=%d texv=%d texi=%d texb=%d (header layout "
+                  "unsupported?)",
+                  name.c_str(),
+                  _image_count,
+                  (int)img.header.extraHeader["texv"].val,
+                  (int)img.header.extraHeader["texi"].val,
+                  (int)img.header.extraHeader["texb"].val);
+        return nullptr;
+    }
+    usize image_count = (usize)_image_count;
+
+    img.slots.resize(image_count);
+    for (usize i_image = 0; i_image < image_count; i_image++) {
+        auto& img_slot = img.slots[i_image];
+        auto& mipmaps  = img_slot.mipmaps;
+
+        usize mipmap_count = (usize)std::max<i32>(file.ReadInt32(), 0);
+        mipmaps.resize(mipmap_count);
+        // load image
+        for (usize i_mipmap = 0; i_mipmap < mipmap_count; i_mipmap++) {
+            auto& mipmap  = mipmaps.at(i_mipmap);
+            mipmap.width  = file.ReadInt32();
+            mipmap.height = file.ReadInt32();
+            if (i_mipmap == 0) {
+                img_slot.width  = mipmap.width;
+                img_slot.height = mipmap.height;
+                SetHeaderPow2(img.header, mipmap.width, mipmap.height);
+            }
+
+            bool    LZ4_compressed    = false;
+            int32_t decompressed_size = 0;
+            // check compress
+            if (img.header.extraHeader["texb"].val > 1) {
+                LZ4_compressed    = file.ReadInt32() == 1;
+                decompressed_size = file.ReadInt32();
+            }
+
+            i32 src_size = file.ReadInt32();
+            if (src_size <= 0 || mipmap.width <= 0 || mipmap.height <= 0 || decompressed_size < 0) {
+                LOG_ERROR("invalid tex \"%s\" mipmap %zu/%zu: width=%d height=%d src_size=%d "
+                          "decompressed_size=%d texb=%d",
+                          name.c_str(),
+                          i_mipmap,
+                          i_image,
+                          mipmap.width,
+                          mipmap.height,
+                          src_size,
+                          decompressed_size,
+                          (int)img.header.extraHeader["texb"].val);
+                return nullptr;
+            }
+
+            char* result;
+            result = new char[(usize)src_size];
+            if (file.Read(result, (usize)src_size) != (usize)src_size) {
+                LOG_ERROR("truncated tex \"%s\" mipmap payload", name.c_str());
+                delete[] result;
+                return nullptr;
+            }
+
+            // is LZ4 compress
+            if (LZ4_compressed) {
+                char* decompressed_char = Lz4Decompress(result, src_size, decompressed_size);
+                src_size                = decompressed_size;
+                if (decompressed_char != nullptr) {
+                    delete[] result;
+                    result = decompressed_char;
+                } else {
+                    LOG_ERROR("lz4 decompress failed");
+                    delete[] result;
+                    return nullptr;
+                }
+            }
+            // is image container
+            if (img.header.extraHeader["texb"].val >= 3 && img.header.type != ImageType::UNKNOWN) {
+                int32_t w, h, n;
+                auto*   data =
+                    stbi_load_from_memory((const unsigned char*)result, src_size, &w, &h, &n, 4);
+                if (data == nullptr) {
+                    LOG_ERROR("decode image container of tex \"%s\" failed: %s",
+                              name.c_str(),
+                              stbi_failure_reason());
+                    delete[] result;
+                    return nullptr;
+                }
+                mipmap.data = ImageDataPtr((uint8_t*)data, [](uint8_t* data) {
+                    stbi_image_free((unsigned char*)data);
+                });
+                src_size    = w * h * 4;
+            } else {
+                mipmap.data = ImageDataPtr(new uint8_t[(usize)src_size], [](uint8_t* data) {
+                    delete[] data;
+                });
+                std::copy(result, result + src_size, mipmap.data.get());
+            }
+            mipmap.size = src_size * (i32)sizeof(uint8_t);
+            delete[] result;
+        }
+        // Mural: a texture size limit (MURAL_TEXTURE_LIMIT, from Mural's "Texture size" option)
+        // skips mip levels larger than it, when the texture has smaller ones. Saves video memory.
+        static const int limit = [] {
+            const char* env = std::getenv("MURAL_TEXTURE_LIMIT");
+            return env ? std::max(0, std::atoi(env)) : 0;
+        }();
+        if (limit > 0) {
+            usize skip = 0;
+            while (skip + 1 < mipmaps.size() &&
+                   std::max(mipmaps[skip].width, mipmaps[skip].height) > limit &&
+                   mipmaps[skip + 1].data)
+                skip++;
+            if (skip > 0) {
+                mipmaps.erase(mipmaps.begin(), mipmaps.begin() + (std::ptrdiff_t)skip);
+                img_slot.width  = mipmaps[0].width;
+                img_slot.height = mipmaps[0].height;
+            }
+        }
+    }
+    if (variant > 0 && img.header.extraHeader["variants"].val > 0 && ! img.slots.empty()) {
+        if (auto mip = ReadVariant(file, img.header, variant)) {
+            auto& slot   = img.slots[0];
+            slot.width   = mip->width;
+            slot.height  = mip->height;
+            slot.mipmaps.clear();
+            slot.mipmaps.push_back(std::move(*mip));
+        } else {
+            LOG_ERROR("tex \"%s\": variant %d unreadable, using the default", name.c_str(), variant);
+        }
+    }
+    return img_ptr;
+}
+
+ImageHeader WPTexImageParser::ParseHeader(const std::string& name) {
+    if (const auto it = m_generated_images.find(name); it != m_generated_images.end()) {
+        return it->second->header;
+    }
+    if (name == "$muralvideo") return MakeFallbackHeader();
+    if (name == "$mediaThumbnail" || name == "$mediaPreviousThumbnail") {
+        ImageHeader h = MakeFallbackHeader();
+        h.width = h.height = h.mapWidth = h.mapHeight = 512;
+        h.media = name == "$mediaThumbnail" ? 1 : 2;
+        return h;
+    }
+    ImageHeader header;
+    std::string path = "/assets/materials/" + name + ".tex";
+    if (IsAliasTexture(name) && ! m_vfs->Contains(path)) {
+        return MakeFallbackHeader();
+    }
+    auto pfile = m_vfs->Open(path);
+    if (! pfile) return header;
+    auto& file = *pfile;
+
+    LoadHeader(file, header);
+    if (header.count < 0) return header;
+    if (header.extraHeader["variants"].val > 0) m_variants[name] = header.extraHeader["variant"].val;
+
+    usize image_count = (usize)header.count;
+
+    // load sprite info
+    if (header.isSprite) {
+        // bypass image data, store width and height
+        std::vector<std::vector<float>> imageDatas(image_count);
+        for (usize i_image = 0; i_image < image_count; i_image++) {
+            int mipmap_count = file.ReadInt32();
+            for (int32_t i_mipmap = 0; i_mipmap < mipmap_count; i_mipmap++) {
+                int32_t width  = file.ReadInt32();
+                int32_t height = file.ReadInt32();
+                if (i_mipmap == 0) {
+                    imageDatas.at(i_image) = { (float)width, (float)height };
+                    header.mipmap_pow2     = algorism::IsPowOfTwo((u32)(width * height));
+                }
+                if (header.extraHeader["texb"].val > 1) {
+                    int32_t LZ4_compressed    = file.ReadInt32();
+                    int32_t decompressed_size = file.ReadInt32();
+                    (void)LZ4_compressed;
+                    (void)decompressed_size;
+                }
+                long src_size = file.ReadInt32();
+                file.SeekCur(src_size);
+            }
+        }
+        // sprite pos
+        int32_t texs       = ReadTexVesion(file);
+        int32_t framecount = file.ReadInt32();
+        if (texs > 3) {
+            LOG_ERROR("Unkown texs version");
+        }
+        if (texs == 3) {
+            i32 width  = file.ReadInt32();
+            i32 height = file.ReadInt32();
+            (void)width;
+            (void)height;
+        }
+
+        for (int32_t i = 0; i < framecount; i++) {
+            SpriteFrame sf;
+            sf.imageId = file.ReadInt32();
+            if (sf.imageId < 0 || (usize)sf.imageId >= imageDatas.size()) {
+                LOG_ERROR("invalid sprite imageId %d (image_count=%zu), skipping sprite",
+                          sf.imageId,
+                          imageDatas.size());
+                header.isSprite = false;
+                break;
+            }
+            float spriteWidth  = imageDatas.at((usize)sf.imageId)[0];
+            float spriteHeight = imageDatas.at((usize)sf.imageId)[1];
+
+            sf.frametime = file.ReadFloat();
+            if (texs == 1) {
+                sf.x        = (float)file.ReadInt32() / spriteWidth;
+                sf.y        = (float)file.ReadInt32() / spriteHeight;
+                sf.xAxis[0] = (float)file.ReadInt32();
+                sf.xAxis[1] = (float)file.ReadInt32();
+                sf.yAxis[0] = (float)file.ReadInt32();
+                sf.yAxis[1] = (float)file.ReadInt32();
+            } else {
+                sf.x        = file.ReadFloat() / spriteWidth;
+                sf.y        = file.ReadFloat() / spriteHeight;
+                sf.xAxis[0] = file.ReadFloat();
+                sf.xAxis[1] = file.ReadFloat();
+                sf.yAxis[0] = file.ReadFloat();
+                sf.yAxis[1] = file.ReadFloat();
+            }
+            sf.width  = (float)std::sqrt(std::pow(sf.xAxis[0], 2) + std::pow(sf.xAxis[1], 2));
+            sf.height = (float)std::sqrt(std::pow(sf.yAxis[0], 2) + std::pow(sf.yAxis[1], 2));
+            sf.xAxis[0] /= spriteWidth;
+            sf.xAxis[1] /= spriteWidth;
+            sf.yAxis[0] /= spriteHeight;
+            sf.yAxis[1] /= spriteHeight;
+            sf.rate = sf.height / sf.width;
+            header.spriteAnim.AppendFrame(sf);
+        }
+    } else {
+        i32 mipmap_count = file.ReadInt32();
+        (void)mipmap_count;
+        i32 width  = file.ReadInt32();
+        i32 height = file.ReadInt32();
+        SetHeaderPow2(header, width, height);
+    }
+    return header;
+}
