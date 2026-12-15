@@ -25,8 +25,10 @@ extern "C" {
 #    endif
 #endif
 
+#include <algorithm>
 #include <array>
 #include <cstdio>
+#include <unistd.h>
 #include <cstdlib>
 #include <mutex>
 
@@ -105,6 +107,126 @@ AVBufferRef* CreateSharedVideoDevice(const Device& device) {
 } // namespace
 #endif
 
+
+#if WEKDE_HAVE_FFMPEG && LIBAVUTIL_VERSION_INT >= AV_VERSION_INT(59, 34, 100)
+#    define MURAL_LEAN_DECODE_DEVICE 1
+namespace
+{
+#    pragma GCC diagnostic push
+#    pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+// Mural: a minimal Vulkan device for video decoding only - one decode queue and one queue for
+// copies, on the renderer's instance and GPU - for VideoDecoder::Options::isolated. Much lighter
+// than a device FFmpeg makes itself (its own instance and every queue of every family).
+struct LeanDevice {
+    std::mutex                                   mtx;
+    VkDevice                                     dev { VK_NULL_HANDLE };
+    PFN_vkDestroyDevice                          destroy { nullptr };
+    VkPhysicalDeviceFeatures2                    features {};
+    VkPhysicalDeviceVulkan11Features             f11 {};
+    VkPhysicalDeviceVulkan12Features             f12 {};
+    VkPhysicalDeviceVulkan13Features             f13 {};
+    VkPhysicalDeviceVideoMaintenance1FeaturesKHR vm1 {};
+};
+void LockLean(AVHWDeviceContext* ctx, uint32_t, uint32_t) {
+    static_cast<LeanDevice*>(ctx->user_opaque)->mtx.lock();
+}
+void UnlockLean(AVHWDeviceContext* ctx, uint32_t, uint32_t) {
+    static_cast<LeanDevice*>(ctx->user_opaque)->mtx.unlock();
+}
+void FreeLean(AVHWDeviceContext* ctx) {
+    auto* l = static_cast<LeanDevice*>(ctx->user_opaque);
+    if (l->dev && l->destroy) l->destroy(l->dev, nullptr);
+    delete l;
+}
+
+AVBufferRef* CreateLeanDecodeDevice(const Device& device) {
+    const auto& v = device.video_interop();
+    if (! v.available || ! v.get_proc_addr) return nullptr;
+    auto gipa = v.get_proc_addr;
+    auto create = reinterpret_cast<PFN_vkCreateDevice>(gipa(v.instance, "vkCreateDevice"));
+    auto gdpa   = reinterpret_cast<PFN_vkGetDeviceProcAddr>(gipa(v.instance, "vkGetDeviceProcAddr"));
+    if (! create || ! gdpa) return nullptr;
+
+    auto* l     = new LeanDevice;
+    l->features = v.features;
+    l->f11      = v.f11;
+    l->f12      = v.f12;
+    l->f13      = v.f13;
+    l->vm1      = v.vm1;
+    l->features.pNext = &l->f11;
+    l->f11.pNext      = &l->f12;
+    l->f12.pNext      = &l->f13;
+    l->f13.pNext      = v.f13.pNext ? &l->vm1 : nullptr;
+    l->vm1.pNext      = nullptr;
+
+    const uint32_t gfx   = device.graphics_queue().family_index;
+    const float    prio  = 0.0f;
+    std::vector<VkDeviceQueueCreateInfo> queues;
+    queues.push_back({ .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
+                       .queueFamilyIndex = gfx, .queueCount = 1, .pQueuePriorities = &prio });
+    if (v.decode_family != UINT32_MAX && v.decode_family != gfx)
+        queues.push_back({ .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
+                           .queueFamilyIndex = v.decode_family, .queueCount = 1, .pQueuePriorities = &prio });
+    const VkDeviceCreateInfo dci { .sType                   = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
+                                   .pNext                   = &l->features,
+                                   .queueCreateInfoCount    = (uint32_t)queues.size(),
+                                   .pQueueCreateInfos       = queues.data(),
+                                   .enabledExtensionCount   = (uint32_t)v.lean_ext_ptrs.size(),
+                                   .ppEnabledExtensionNames = v.lean_ext_ptrs.data() };
+    if (const VkResult r = create(*device.gpu(), &dci, nullptr, &l->dev); r != VK_SUCCESS) {
+        LOG_ERROR("video: cannot create a decode device (%d)", (int)r);
+        delete l;
+        return nullptr;
+    }
+    l->destroy = reinterpret_cast<PFN_vkDestroyDevice>(gdpa(l->dev, "vkDestroyDevice"));
+
+    AVBufferRef* ref = av_hwdevice_ctx_alloc(AV_HWDEVICE_TYPE_VULKAN);
+    if (! ref) {
+        if (l->destroy) l->destroy(l->dev, nullptr);
+        delete l;
+        return nullptr;
+    }
+    auto* ctx = reinterpret_cast<AVHWDeviceContext*>(ref->data);
+    auto* hw  = static_cast<AVVulkanDeviceContext*>(ctx->hwctx);
+    ctx->user_opaque               = l;
+    ctx->free                      = FreeLean; // destroys the device with the context
+    hw->get_proc_addr              = gipa;
+    hw->inst                       = v.instance;
+    hw->phys_dev                   = *device.gpu();
+    hw->act_dev                    = l->dev;
+    hw->device_features            = l->features;
+    hw->enabled_inst_extensions    = v.inst_ext_ptrs.data();
+    hw->nb_enabled_inst_extensions = (int)v.inst_ext_ptrs.size();
+    hw->enabled_dev_extensions     = v.lean_ext_ptrs.data();
+    hw->nb_enabled_dev_extensions  = (int)v.lean_ext_ptrs.size();
+    const auto props = device.gpu().GetQueueFamilyProperties();
+    hw->nb_qf        = 0;
+    hw->qf[hw->nb_qf++] = AVVulkanDeviceQueueFamily {
+        (int)gfx, 1,
+        (VkQueueFlagBits)(props[gfx].queueFlags & (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT)),
+        (VkVideoCodecOperationFlagBitsKHR)0 };
+    if (v.decode_family != UINT32_MAX)
+        hw->qf[hw->nb_qf++] = AVVulkanDeviceQueueFamily { (int)v.decode_family, 1, VK_QUEUE_VIDEO_DECODE_BIT_KHR,
+                                                          (VkVideoCodecOperationFlagBitsKHR)0 };
+#    if FF_API_VULKAN_SYNC_QUEUES
+    hw->lock_queue   = LockLean;
+    hw->unlock_queue = UnlockLean;
+#    endif
+    if (const int r = av_hwdevice_ctx_init(ref); r < 0) {
+        char buf[AV_ERROR_MAX_STRING_SIZE] {};
+        av_strerror(r, buf, sizeof(buf));
+        LOG_ERROR("video: FFmpeg cannot use the decode device (%s)", buf);
+        av_buffer_unref(&ref);
+        return nullptr;
+    }
+    return ref;
+}
+#    pragma GCC diagnostic pop
+} // namespace
+#else
+#    define MURAL_LEAN_DECODE_DEVICE 0
+#endif
+
 namespace wallpaper::vulkan
 {
 
@@ -117,6 +239,13 @@ public:
     static std::unique_ptr<VideoTexture> Create(const Device& device, fs::VFS& vfs,
                                                 const EmbeddedVideo& src,
                                                 const TextureSample& sample, std::string* err) {
+        // Mural: frames from a decode device of the decoder's own, renewed now and then (some
+        // drivers keep growing memory per device while decoding). MURAL_VIDEO_SHARED=1 skips it.
+        if (src.yuv && std::getenv("MURAL_VIDEO_SHARED") == nullptr) {
+            std::string why;
+            if (auto tex = CreateIsolated(device, vfs, src, sample, &why)) return tex;
+            LOG_INFO("video: not using a decode device of its own (%s)", why.c_str());
+        }
         std::unique_ptr<VideoTexture> tex(new VideoTexture());
         tex->m_device = &device;
         video::VideoDecoder::Options opts;
@@ -213,6 +342,115 @@ public:
         return tex;
     }
 
+    // Mural: Options::isolated. The decoder writes NV12 into these GPU buffers (exported to it
+    // as fds) and RecordUpdate copies the shown one into the image, like the CPU slots.
+    static std::unique_ptr<VideoTexture> CreateIsolated(const Device& device, fs::VFS& vfs,
+                                                        const EmbeddedVideo& src,
+                                                        const TextureSample& sample, std::string* err) {
+        std::unique_ptr<VideoTexture> tex(new VideoTexture());
+        tex->m_device = &device;
+        video::VideoDecoder::Options opts;
+        opts.nv12     = true;
+        opts.hardware = true;
+        opts.isolated = true;
+        {
+            VkPhysicalDeviceIDProperties idp { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES };
+            VkPhysicalDeviceProperties2KHR p2 { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2_KHR,
+                                                .pNext = &idp };
+            device.gpu().GetProperties2KHR(p2);
+            std::copy(std::begin(idp.deviceUUID), std::end(idp.deviceUUID), opts.device_uuid.begin());
+        }
+#    if MURAL_LEAN_DECODE_DEVICE
+        opts.make_device = [&device]() -> void* { return CreateLeanDecodeDevice(device); };
+#    endif
+        if (const char* e = std::getenv("MURAL_VIDEO_RENEW_SECONDS"); e && std::atof(e) > 0.0)
+            opts.renew_seconds = std::atof(e);
+        tex->m_decoder = video::VideoDecoder::Open(vfs.Open(src.path), src.offset, src.size, err, opts);
+        if (! tex->m_decoder || ! tex->m_decoder->Isolated()) return nullptr;
+        const u32 w = (u32)tex->m_decoder->SlotWidth(), h = (u32)tex->m_decoder->SlotHeight();
+
+        const VkSamplerCreateInfo sampler_info {
+            .sType            = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+            .magFilter        = ToVkType(sample.magFilter),
+            .minFilter        = ToVkType(sample.minFilter),
+            .mipmapMode       = VK_SAMPLER_MIPMAP_MODE_NEAREST,
+            .addressModeU     = ToVkType(sample.wrapS),
+            .addressModeV     = ToVkType(sample.wrapT),
+            .addressModeW     = ToVkType(sample.wrapT),
+            .maxAnisotropy    = 1.0f,
+            .compareOp        = VK_COMPARE_OP_NEVER,
+            .borderColor      = VK_BORDER_COLOR_INT_OPAQUE_BLACK,
+        };
+        auto image = CreateImage(device, VkExtent3D { w, h, 1 }, 1, VK_FORMAT_R8_UNORM, sampler_info,
+                                 VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+        if (! image) {
+            if (err) *err = "cannot allocate the video image";
+            return nullptr;
+        }
+        tex->m_image = std::move(*image);
+
+        // one slot on display, two being filled
+        const auto&    dld   = device.handle().Dispatch();
+        const VkDevice dev   = *device.handle();
+        const auto     props = device.gpu().GetMemoryProperties().memoryProperties;
+        std::vector<video::VideoDecoder::SharedBuffer> shared;
+        for (int i = 0; i < 3; i++) {
+            const VkExternalMemoryBufferCreateInfo ext {
+                .sType       = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO,
+                .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT };
+            const VkBufferCreateInfo bci { .sType       = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+                                           .pNext       = &ext,
+                                           .size        = (VkDeviceSize)w * h,
+                                           .usage       = VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
+                                                    VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                           .sharingMode = VK_SHARING_MODE_EXCLUSIVE };
+            VkBuffer buf = VK_NULL_HANDLE;
+            if (dld.vkCreateBuffer(dev, &bci, nullptr, &buf) != VK_SUCCESS) break;
+            tex->m_shared_bufs.push_back(buf);
+            const VkBufferMemoryRequirementsInfo2 rqi { .sType  = VK_STRUCTURE_TYPE_BUFFER_MEMORY_REQUIREMENTS_INFO_2,
+                                                        .buffer = buf };
+            VkMemoryRequirements2 req2 { .sType = VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2 };
+            dld.vkGetBufferMemoryRequirements2(dev, &rqi, &req2);
+            const VkMemoryRequirements req = req2.memoryRequirements;
+            u32 type = UINT32_MAX;
+            for (u32 t = 0; t < props.memoryTypeCount && type == UINT32_MAX; t++)
+                if ((req.memoryTypeBits & (1u << t)) &&
+                    (props.memoryTypes[t].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT))
+                    type = t;
+            if (type == UINT32_MAX) break;
+            const VkMemoryDedicatedAllocateInfo ded { .sType  = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO,
+                                                      .buffer = buf };
+            const VkExportMemoryAllocateInfo exm { .sType       = VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO,
+                                                   .pNext       = &ded,
+                                                   .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT };
+            const VkMemoryAllocateInfo mai { .sType           = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+                                             .pNext           = &exm,
+                                             .allocationSize  = req.size,
+                                             .memoryTypeIndex = type };
+            VkDeviceMemory mem = VK_NULL_HANDLE;
+            if (dld.vkAllocateMemory(dev, &mai, nullptr, &mem) != VK_SUCCESS) break;
+            tex->m_shared_mems.push_back(mem);
+            if (dld.vkBindBufferMemory(dev, buf, mem, 0) != VK_SUCCESS) break;
+            const VkMemoryGetFdInfoKHR gfi { .sType      = VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR,
+                                             .memory     = mem,
+                                             .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT };
+            int fd = -1;
+            if (dld.vkGetMemoryFdKHR(dev, &gfi, &fd) != VK_SUCCESS || fd < 0) break;
+            shared.push_back({ fd, (std::uint64_t)req.size, type });
+        }
+        const bool started = shared.size() == 3 && tex->m_decoder->StartShared(shared);
+        for (auto& sb : shared) close(sb.fd); // the decoder keeps copies
+        if (! started) {
+            if (err) *err = "cannot share frame memory with the decode device";
+            tex->m_decoder.reset();
+            return nullptr;
+        }
+        tex->m_slots.slots = { ImageParameters(tex->m_image) };
+        LOG_INFO("video texture: playing %s (own decode device, frames stay on the GPU)",
+                 tex->m_decoder->Description().c_str());
+        return tex;
+    }
+
     ~VideoTexture() {
 #    if MURAL_SHARED_VIDEO
         const auto& dld = m_device->handle().Dispatch();
@@ -222,6 +460,12 @@ public:
 #    endif
         // Stop the worker before its target memory is unmapped.
         m_decoder.reset();
+        {
+            const auto&    sdld = m_device->handle().Dispatch();
+            const VkDevice sdev = *m_device->handle();
+            for (VkBuffer b : m_shared_bufs) sdld.vkDestroyBuffer(sdev, b, nullptr);
+            for (VkDeviceMemory mm : m_shared_mems) sdld.vkFreeMemory(sdev, mm, nullptr);
+        }
         for (auto& buf : m_staging) buf.handle.UnMapMemory();
 #    if MURAL_SHARED_VIDEO
         av_buffer_unref(&m_hwdev);
@@ -275,7 +519,33 @@ public:
                             {},
                             spanone { to_dst });
 
-        if (slot >= 0) {
+        if (slot >= 0 && ! m_shared_bufs.empty()) {
+            // take the buffer over from the decode device
+            VkBufferMemoryBarrier acq { .sType               = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
+                                              .srcAccessMask       = 0,
+                                              .dstAccessMask       = VK_ACCESS_TRANSFER_READ_BIT,
+                                              .srcQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL,
+                                              .dstQueueFamilyIndex = m_device->graphics_queue().family_index,
+                                              .buffer              = m_shared_bufs[(usize)slot],
+                                              .offset              = 0,
+                                              .size                = VK_WHOLE_SIZE };
+            cmd.PipelineBarrier(VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, {},
+                                spanone { acq }, {});
+            VkBufferImageCopy region {
+                .bufferOffset      = 0,
+                .bufferRowLength   = 0,
+                .bufferImageHeight = 0,
+                .imageSubresource  = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
+                .imageOffset       = { 0, 0, 0 },
+                .imageExtent       = m_image.extent,
+            };
+            cmd.CopyBufferToImage(m_shared_bufs[(usize)slot], *m_image.handle,
+                                  VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, spanone { region });
+            if (! m_logged_copy) {
+                m_logged_copy = true;
+                LOG_INFO("video: first frame shown from the decode device's buffer");
+            }
+        } else if (slot >= 0) {
             VkBufferImageCopy region {
                 .bufferOffset      = 0,
                 .bufferRowLength   = 0,
@@ -530,12 +800,14 @@ private:
     usize                          m_ring { 0 };
     u32                            m_slot_w { 0 };
     VmaBufferParameters            m_chroma;
-    bool                           m_logged_copy { false };
 #    else
     const Device* m_device { nullptr };
 #    endif
 
     std::unique_ptr<video::VideoDecoder> m_decoder;
+    bool                                 m_logged_copy { false };
+    std::vector<VkBuffer>                m_shared_bufs; // Mural: Options::isolated
+    std::vector<VkDeviceMemory>          m_shared_mems;
     VmaImageParameters                   m_image;
     std::vector<VmaBufferParameters>     m_staging;
     ImageSlotsRef                        m_slots;

@@ -50,7 +50,12 @@ public:
     // Video decode queue and the features FFmpeg needs, so FFmpeg decodes on this device
     // (no second device) and frames are copied on the GPU. See VideoHwDevice.
     struct VideoInterop {
-        bool                 enabled { false };
+        bool                 enabled { false };   // decoding on the renderer's device (shared)
+        // Mural: what a separate decode device on this GPU needs (MURAL_VIDEO_DECODE without
+        // MURAL_VIDEO_SHARED leaves the renderer's own device without video decoding)
+        bool                      available { false };
+        std::vector<std::string>  lean_exts;
+        std::vector<const char*>  lean_ext_ptrs;
         uint32_t             decode_family { UINT32_MAX }; // UINT32_MAX: none (test mode)
         VkInstance           instance { VK_NULL_HANDLE };
         PFN_vkGetInstanceProcAddr get_proc_addr { nullptr };

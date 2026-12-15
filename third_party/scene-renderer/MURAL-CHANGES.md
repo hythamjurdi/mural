@@ -233,3 +233,22 @@ Known gaps:
 - (Mural app) Browse: "Hide ones that can't play on Linux" (on by default, remembered) leaves out
   application wallpapers and presets (no type tag / "Preset" tag + required items). My wallpapers:
   the built-in-wallpapers and smallest-size filters, remembered like the other filters.
+
+## 0.9.3
+
+- Video wallpapers decode on a Vulkan device of their own (same GPU, chosen by device UUID) and
+  the frames go to the renderer through GPU buffers shared as opaque fds (no CPU copies). Every
+  30 min (MURAL_VIDEO_RENEW_SECONDS) that device is replaced at a loop point and the old one is
+  released on a helper thread: NVIDIA's Vulkan Video keeps host memory per device that grows
+  ~0.2-0.5 MB per loop (seen with plain ffmpeg 9.1, driver 620.85) and only frees it with the
+  device. Falls back to decoding on the renderer's device (MURAL_VIDEO_SHARED=1 forces that).
+- scripts/mural-mem-breakdown.sh: timestamped runs, open files by kind, Plasma, Mural's log;
+  scripts/mural-video-leak-test.sh / -test2.sh + video-leak-test.c: decoder memory tests.
+
+## 0.9.4
+
+- The decode device is made by Mural, not FFmpeg: on the renderer's instance and GPU, with one
+  decode queue and one copy queue and only the video extensions (FFmpeg's own device brought a
+  second instance and every queue of every family; 0.9.3 started ~50-80 MB higher on NVIDIA).
+  The renderer's device no longer enables video decoding at all (MURAL_VIDEO_SHARED=1 restores
+  decoding on it). FFmpeg's own device remains the fallback.

@@ -136,15 +136,22 @@ bool Device::Create(Instance& inst, std::span<const Extension> exts, VkExtent2D 
                                           tested_exts_c,
                                           video ? &device.m_video.features : nullptr,
                                           device.dld));
+    if (device.m_video.available) {
+        auto& v = device.m_video;
+        v.inst_exts = inst.enabledExts();
+        v.inst_ext_ptrs.clear();
+        for (auto& e : v.inst_exts) v.inst_ext_ptrs.push_back(e.c_str());
+        v.instance      = *inst.inst();
+        v.get_proc_addr = inst.inst().Dispatch().vkGetInstanceProcAddr;
+        if (! video)
+            LOG_INFO("vulkan: video decodes on a device of its own (decode queue family %d)",
+                     v.decode_family == UINT32_MAX ? -1 : (int)v.decode_family);
+    }
     if (video) {
         auto& v = device.m_video;
         v.enabled = true;
         for (auto& e : tested_exts) v.dev_exts.push_back(e);
         for (auto& e : v.dev_exts) v.dev_ext_ptrs.push_back(e.c_str());
-        v.inst_exts = inst.enabledExts();
-        for (auto& e : v.inst_exts) v.inst_ext_ptrs.push_back(e.c_str());
-        v.instance      = *inst.inst();
-        v.get_proc_addr = inst.inst().Dispatch().vkGetInstanceProcAddr;
         LOG_INFO("vulkan: video decode %s (queue family %d)",
                  v.decode_family != UINT32_MAX ? "enabled on the renderer's device" : "interop test mode",
                  v.decode_family == UINT32_MAX ? -1 : (int)v.decode_family);
@@ -247,6 +254,25 @@ bool Device::PrepareVideoInterop(Instance& inst, Set<std::string>& exts,
               .pNext = vm1 ? &v.vm1 : nullptr, .synchronization2 = VK_TRUE };
     v.vm1 = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VIDEO_MAINTENANCE_1_FEATURES_KHR,
               .pNext = nullptr, .videoMaintenance1 = VK_TRUE };
+
+    // Mural: a separate, minimal decode device (VideoTexture) gets these
+    v.lean_exts.clear();
+    if (decode) {
+        for (const char* e : { "VK_KHR_video_queue", "VK_KHR_video_decode_queue",
+                               "VK_KHR_video_decode_h264", "VK_KHR_video_decode_h265",
+                               "VK_KHR_video_decode_av1", "VK_KHR_video_decode_vp9" })
+            if (supportExt(e)) v.lean_exts.push_back(e);
+        if (vm1) v.lean_exts.push_back("VK_KHR_video_maintenance1");
+    }
+    for (const char* e : { "VK_KHR_external_memory", "VK_KHR_external_memory_fd" })
+        if (supportExt(e)) v.lean_exts.push_back(e);
+    v.lean_ext_ptrs.clear();
+    for (auto& e : v.lean_exts) v.lean_ext_ptrs.push_back(e.c_str());
+    v.decode_family = decode ? decode_family : UINT32_MAX;
+    v.available     = true;
+    // decoding on the renderer's own device only when asked (MURAL_VIDEO_SHARED): a device with
+    // video decoding grows driver memory that only goes away with the device
+    if (std::getenv("MURAL_VIDEO_SHARED") == nullptr) return false;
 
     if (decode) {
         for (const char* e : { "VK_KHR_video_queue", "VK_KHR_video_decode_queue",
