@@ -94,14 +94,14 @@ WallpaperItem {
     accentColor: root.configuration.AccentFromWallpaper && view.accentColor.a > 0 ? view.accentColor : "transparent"
 
     // ---- Desktop right-click menu (which entries and their order: settings → Right-click menu) ----
-    readonly property var defaultMenuItems: ["pause", "next", "random", "mute", "ram", "workshop", "browse"]
+    readonly property var defaultMenuItems: ["pause", "next", "random", "mute", "stats", "workshop", "browse"]
     readonly property var menuItems: {
         const v = root.configuration.MenuItems
         return v === undefined || v === null ? defaultMenuItems : Array.from(v)
     }
     readonly property var menuActions: ({
         pause: pauseAction, next: nextAction, previous: previousAction, random: randomAction,
-        mute: muteAction, ram: ramAction, reload: reloadAction, folder: folderAction,
+        mute: muteAction, stats: statsAction, ram: ramAction, reload: reloadAction, folder: folderAction,
         workshop: workshopAction, browse: browseAction
     })
     contextualActions: menuItems.map(id => menuActions[id]).filter(a => !!a)
@@ -163,6 +163,12 @@ WallpaperItem {
         icon.name: view.userMuted ? "audio-volume-high" : "audio-volume-muted"
         visible: !!root.configuration.AudioEnabled
         onTriggered: view.userMuted = !view.userMuted
+    }
+    PlasmaCore.Action {
+        id: statsAction
+        text: "Live stats"
+        icon.name: "utilities-system-monitor"
+        onTriggered: root.openMemory()
     }
     PlasmaCore.Action {
         id: ramAction

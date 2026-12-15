@@ -1,5 +1,5 @@
 # mural-git: builds the latest commit from GitHub (Arch, CachyOS and other Arch-based distros).
-# Published on the AUR (docs/AUR.md); `yay -Syu --devel` then keeps it updated.
+# For the AUR; `yay -Syu --devel` keeps it updated.
 pkgname=mural-git
 pkgver=0.9.0.r0.g0000000
 pkgrel=1

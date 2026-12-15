@@ -23,7 +23,7 @@ ColumnLayout {
             font.bold: true
         }
         Item { Layout.fillWidth: true }
-        Button { text: "Live RAM usage"; icon.name: "utilities-system-monitor"; onClicked: settings.openMemory() }
+        Button { text: "Live stats"; icon.name: "utilities-system-monitor"; onClicked: settings.openMemory() }
         Button { text: "Browse Workshop"; icon.name: "internet-services"; onClicked: Mural.launchApp("browse") }
     }
 

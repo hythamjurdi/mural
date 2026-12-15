@@ -9,6 +9,7 @@ packaging/arch/scene-deps/
 third_party/scene-renderer/deps/
 .debug-tmp/
 # local, not part of the project
+/maintainer/
 .mural-diag/
 Claude outputs/
 .mural-sync.tgz

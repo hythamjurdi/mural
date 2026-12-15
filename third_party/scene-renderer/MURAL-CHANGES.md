@@ -252,3 +252,8 @@ Known gaps:
   second instance and every queue of every family; 0.9.3 started ~50-80 MB higher on NVIDIA).
   The renderer's device no longer enables video decoding at all (MURAL_VIDEO_SHARED=1 restores
   decoding on it). FFmpeg's own device remains the fallback.
+
+## 0.9.5
+
+- (Mural) Right-click menu: "Live stats" entry (opens the live monitor; default instead of the
+  wider RAM-numbers entry, which stays available as "RAM usage in the menu").

@@ -31,9 +31,9 @@ It reads the wallpapers you subscribe to through Steam (Wallpaper Engine install
 ```bash
 git clone https://github.com/hythamjurdi/mural && cd mural/packaging/arch && makepkg -si
 ```
-An AUR package (`mural-git`, updated with `yay -Syu --devel`) is coming ([docs/AUR.md](docs/AUR.md)).
+An AUR package (`mural-git`, updated with `yay -Syu --devel`) is coming.
 
-**Fedora KDE / Debian 13:** package repositories are coming ([docs/OBS.md](docs/OBS.md)). Until then, build from source:
+**Fedora KDE / Debian 13:** package repositories are coming. Until then, build from source:
 ```bash
 # Fedora
 sudo dnf install git cmake ninja-build gcc-c++ python3 'cmake(Qt6Quick)' 'cmake(Qt6WaylandCompositor)' \

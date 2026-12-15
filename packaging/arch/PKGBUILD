@@ -2,7 +2,7 @@
 #     makepkg -si          # build + install
 # Re-run it after pulling/editing to update. For `yay` updates from GitHub/AUR, see ../aur/PKGBUILD.
 pkgname=mural
-pkgver=0.9.4
+pkgver=0.9.5
 pkgrel=1
 pkgdesc="Wallpaper Engine for KDE Plasma (Wayland): video, scene and web wallpapers with Workshop browsing"
 arch=('x86_64')

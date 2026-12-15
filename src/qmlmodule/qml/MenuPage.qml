@@ -16,13 +16,14 @@ ColumnLayout {
         { id: "previous", label: "Previous wallpaper", icon: "go-previous" },
         { id: "random",   label: "Random wallpaper", icon: "randomize" },
         { id: "mute",     label: "Mute / unmute", icon: "audio-volume-muted", help: "Only shown while wallpaper sound is on" },
-        { id: "ram",      label: "RAM usage", icon: "utilities-system-monitor", help: "Shows this screen's wallpaper RAM and VRAM (and all screens together); click it for the live monitor" },
+        { id: "stats",    label: "Live stats", icon: "utilities-system-monitor", help: "Opens the live monitor: RAM, VRAM and CPU for each wallpaper" },
+        { id: "ram",      label: "RAM usage in the menu", icon: "utilities-system-monitor", help: "Shows this screen's wallpaper RAM and VRAM right in the menu (makes it wider); click it for the live monitor" },
         { id: "reload",   label: "Reload wallpaper", icon: "view-refresh", help: "Restarts the wallpaper's renderer" },
         { id: "folder",   label: "Open wallpaper folder", icon: "folder-open" },
         { id: "workshop", label: "Open in Workshop", icon: "internet-services", help: "Only shown for Workshop wallpapers" },
         { id: "browse",   label: "Browse wallpapers…", icon: "preferences-desktop-wallpaper", help: "Opens the Mural app" }
     ]
-    readonly property var defaults: ["pause", "next", "random", "mute", "ram", "workshop", "browse"]
+    readonly property var defaults: ["pause", "next", "random", "mute", "stats", "workshop", "browse"]
 
     function info(id) {
         for (const c of catalog) if (c.id === id) return c

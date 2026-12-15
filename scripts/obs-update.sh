@@ -1,6 +1,6 @@
 #!/bin/bash
 # Uploads the current version of Mural to its openSUSE Build Service package, which then builds
-# the Fedora and Debian packages. One-time setup is in docs/OBS.md.
+# the Fedora and Debian packages.
 #
 #   scripts/obs-update.sh ~/obs/home:YOUR-OBS-NAME/mural
 #
