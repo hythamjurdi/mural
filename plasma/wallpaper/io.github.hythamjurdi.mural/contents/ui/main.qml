@@ -31,8 +31,10 @@ WallpaperItem {
 
     // ---- Mouse for scenes (option, off by default) ----
     // Wallpapers sit below the desktop's icon grid, so they never see the mouse. When the option
-    // is on, a passive listener is placed inside that grid: it watches the pointer over empty
-    // desktop and clicks without taking them from the desktop (icons, selection still work).
+    // is on, a passive listener is laid over the desktop (above its icon area, outside it: the
+    // desktop takes every button press for its own icon handling, so a listener inside or below
+    // it only ever saw hover). It only watches; the desktop still gets every click, and button
+    // presses on icons are not passed on.
     readonly property bool sceneMouse: !!root.configuration.SceneMouse
     property Item mouseHook: null
 
@@ -52,7 +54,7 @@ WallpaperItem {
         const area = findItem(root.Window.window.contentItem, "MouseEventListener")
         const grid = area ? findItem(area, "QQuickGridView") : null
         if (!grid) return false
-        mouseHook = mouseHookComponent.createObject(grid)
+        mouseHook = mouseHookComponent.createObject(area.parent || area, { area: area, grid: grid })
         return mouseHook !== null
     }
     function removeMouseHook() {
@@ -73,19 +75,53 @@ WallpaperItem {
     Component {
         id: mouseHookComponent
         Item {
-            z: -1
-            anchors.fill: parent
+            id: hook
+            property Item area
+            property Item grid
+            z: 100000
+            x: area ? area.x : 0
+            y: area ? area.y : 0
+            width: area ? area.width : 0
+            height: area ? area.height : 0
+            property bool pressSent: false
+            // empty desktop (no icon under the point)?
+            function onEmpty(sp) {
+                if (!grid) return true
+                const p = grid.mapFromItem(null, sp.x, sp.y)
+                if (p.x < 0 || p.y < 0 || p.x > grid.width || p.y > grid.height) return true
+                return grid.indexAt(p.x + grid.contentX, p.y + grid.contentY) < 0
+            }
             HoverHandler {
                 onPointChanged: if (hovered) {
                     const p = point.scenePosition
                     view.pointerAt(p.x, p.y)
                 }
             }
+            // button down / up and drags in between, watched without taking them from the
+            // desktop (web wallpapers: long presses, dragging things around)
+            PointHandler {
+                acceptedButtons: Qt.LeftButton
+                grabPermissions: PointerHandler.ApprovesTakeOverByAnything
+                onActiveChanged: {
+                    const p = point.scenePosition
+                    if (active) {
+                        hook.pressSent = hook.onEmpty(p)
+                        if (hook.pressSent) view.pressAt(p.x, p.y, true)
+                    } else if (hook.pressSent) {
+                        hook.pressSent = false
+                        view.pressAt(p.x, p.y, false)
+                    }
+                }
+                onPointChanged: if (active && hook.pressSent) view.pointerAt(point.scenePosition.x, point.scenePosition.y)
+            }
             TapHandler {
                 acceptedButtons: Qt.LeftButton
                 gesturePolicy: TapHandler.DragThreshold   // passive: the desktop keeps the click
                 grabPermissions: PointerHandler.ApprovesTakeOverByAnything
-                onTapped: (eventPoint) => view.clickAt(eventPoint.scenePosition.x, eventPoint.scenePosition.y)
+                onTapped: (eventPoint) => {
+                    const p = eventPoint.scenePosition
+                    if (hook.onEmpty(p)) view.clickAt(p.x, p.y)
+                }
             }
         }
     }

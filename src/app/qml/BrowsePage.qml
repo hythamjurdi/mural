@@ -84,11 +84,11 @@ Item {
                     Button { text: "Clear"; flat: true; visible: page.selectedTags.length > 0; onClicked: { page.selectedTags = []; query.requiredTags = [] } }
                 }
                 CheckBox {
-                    text: "Match all selected tags"
+                    text: "Genres & features: match all"
                     checked: query.matchAllTags
                     onToggled: query.matchAllTags = checked
                     ToolTip.visible: hovered
-                    ToolTip.text: "On: results must have every selected tag. Off: any of them."
+                    ToolTip.text: "Several types, age ratings or resolutions always mean any of them (Web or Scene, Everyone or Mature). This box is for genres and features: on, a wallpaper needs every one you pick (Anime and Audio responsive); off, any of them."
                 }
                 CheckBox {
                     text: "Hide ones that can't play on Linux"
@@ -212,11 +212,14 @@ Item {
                 opacity: 0.6
                 text: query.loading && query.count === 0 ? "Loading…"
                     : query.total > 0 ? query.total.toLocaleString(Qt.locale(), 'f', 0) + " wallpapers"
+                    : query.count > 0 ? query.count.toLocaleString(Qt.locale(), 'f', 0) + " wallpapers loaded (scroll for more)"
                     : query.error === "" ? "No wallpapers match these filters." : ""
             }
             Label {
                 readonly property bool hasRes: page.selectedTags.some(t => t.indexOf(" x ") >= 0 || t.indexOf("Definition") >= 0)
-                visible: !query.loading && query.total === 0 && query.error === ""
+                // few results because "Most popular" only counts what's trending in the period
+                readonly property bool fewTrending: query.sort === WorkshopQuery.MostPopular && query.days > 0 && query.total > 0 && query.total < 100
+                visible: !query.loading && query.error === "" && ((query.total === 0 && query.count === 0) || fewTrending)
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
                 opacity: 0.75
@@ -225,11 +228,20 @@ Item {
                     if (hasRes && page.selectedTags.indexOf("Web") >= 0)
                         tips.push("Web wallpapers resize to any screen, so authors rarely give them a resolution tag. Leave Resolution empty when browsing Web.")
                     if (query.sort === WorkshopQuery.MostPopular && query.days > 0)
-                        tips.push("“Most popular” only counts wallpapers trending in the chosen period. Try “All time”, or sort by Most subscribed.")
-                    if (page.selectedTags.length > 1 && query.matchAllTags)
-                        tips.push("“Match all selected tags” needs every tag at once. Untick it to match any of them.")
+                        tips.push("“Most popular” only counts wallpapers trending in the chosen period, and fewer web wallpapers are made, so this list is short. Try “All time”, or sort by Most subscribed.")
+                    const single = ["Scene", "Video", "Web", "Application", "Everyone", "Questionable", "Mature"]
+                    const multi = page.selectedTags.filter(t => single.indexOf(t) < 0 && t.indexOf(" x ") < 0 && t.indexOf("Definition") < 0 && t.indexOf("resolution") < 0)
+                    if (multi.length > 1 && query.matchAllTags)
+                        tips.push("“Genres & features: match all” needs every picked genre and feature at once. Untick it to match any of them.")
                     return tips.join("\n")
                 }
+            }
+
+            Button {
+                visible: !query.loading && query.error === "" && query.sort === WorkshopQuery.MostPopular && query.days > 0 && query.total > 0 && query.total < 100
+                text: "Show all time"
+                icon.name: "view-history"
+                onClicked: query.days = 0
             }
 
             GridView {
@@ -244,6 +256,8 @@ Item {
                 boundsBehavior: Flickable.StopAtBounds
                 reuseItems: true
                 onAtYEndChanged: if (atYEnd && query.hasMore) query.loadMore()
+                // a page that doesn't fill the view (or arrives while already at the bottom)
+                onCountChanged: Qt.callLater(() => { if (grid.atYEnd && query.hasMore && !query.loading) query.loadMore() })
                 footer: Item {
                     width: grid.width; height: query.loading && query.count > 0 ? 48 : 0
                     BusyIndicator { anchors.centerIn: parent; running: query.loading; visible: running }

@@ -15,13 +15,48 @@
 #include <QUrlQuery>
 #include <QDateTime>
 #include <QUrl>
+#include <unistd.h>
+#include <QFileInfo>
+#include <QStandardPaths>
+#include <QProcess>
 
 // MURAL_STEAM_API_BASE lets tests point at a mock server.
 static const QString kApi = qEnvironmentVariableIsSet("MURAL_STEAM_API_BASE") ? qEnvironmentVariable("MURAL_STEAM_API_BASE")
                                                                              : QStringLiteral("https://api.steampowered.com");
 
+// Mural: QUrlQuery leaves '+' and '/' as they are, and Steam reads a '+' as a space: the
+// paging cursors (base64, full of '+' and '/') then break and the next page comes back empty.
+// Every value is percent-encoded here instead.
+static void setEncodedQuery(QUrl &url, const QUrlQuery &q)
+{
+    QStringList parts;
+    for (const auto &kv : q.queryItems(QUrl::FullyDecoded))
+        parts << QString::fromLatin1(QUrl::toPercentEncoding(kv.first, "[]") + '=' + QUrl::toPercentEncoding(kv.second));
+    url.setQuery(parts.join(QLatin1Char('&')), QUrl::StrictMode);
+}
+
+// Mural: Qt's error text for a failed request quotes the whole URL, API key included; this one doesn't.
+static QString SafeError(QNetworkReply *reply, int http)
+{
+    if (http > 0)
+        return QObject::tr("HTTP %1 %2").arg(http).arg(reply->attribute(QNetworkRequest::HttpReasonPhraseAttribute).toString()).trimmed();
+    QString e = reply->errorString();
+    const QString key = MuralConfig::instance()->steamApiKey().trimmed();
+    if (!key.isEmpty())
+        e.replace(key, QStringLiteral("…"));
+    e.remove(QRegularExpression(QStringLiteral("\\?[^ ]*key=[^ &]*")));
+    return e;
+}
+
 static const QStringList kTypes = {"Scene", "Video", "Web", "Application"};
 static const QStringList kRatings = {"Everyone", "Questionable", "Mature"};
+// Steam's exact tag strings (ultrawide / multi-monitor tags carry a prefix)
+static const QStringList kResolutions = {"Ultrawide 3440 x 1440", "Ultrawide 2560 x 1080", "Ultrawide Standard Definition",
+                                         "3840 x 2160", "2560 x 1440", "1920 x 1080", "1366 x 768", "1280 x 720", "Standard Definition",
+                                         "Dual 3840 x 1080", "Dual 5120 x 1440", "Dual 7680 x 2160", "Dual Standard Definition",
+                                         "Triple 5760 x 1080", "Triple 7680 x 1440", "Triple 11520 x 2160", "Triple Standard Definition",
+                                         "Portrait 1080 x 1920", "Portrait 1440 x 2560", "Portrait 2160 x 3840", "Portrait Standard Definition",
+                                         "Other resolution", "Dynamic resolution"};
 
 QHash<QString, QString> &WorkshopApi::nameCache()
 {
@@ -166,7 +201,13 @@ void WorkshopQuery::setHideUnplayable(bool h)
 
 bool WorkshopQuery::hasMore() const
 {
-    return m_items.size() < m_total && !m_cursor.isEmpty();
+    if (m_cursor.isEmpty())
+        return false;
+    // Steam sometimes reports a total of 0 for queries that do have results (seen with
+    // excluded tags): then keep paging while pages come back with items
+    if (m_total <= 0)
+        return m_lastRaw > 0;
+    return m_items.size() < m_total;
 }
 
 void WorkshopQuery::setError(const QString &e)
@@ -230,8 +271,25 @@ void WorkshopQuery::request(bool append)
             if (!m_required.contains(t, Qt::CaseInsensitive))
                 excluded << t;
     }
-    for (int i = 0; i < m_required.size(); ++i)
-        q.addQueryItem(QStringLiteral("requiredtags[%1]").arg(i), m_required[i]);
+    // Mural: a wallpaper has one type, one age rating and (at most) one resolution, so several
+    // picked in one of those means "any of them": asked as "none of the others" (Steam's
+    // "match all" would otherwise want one wallpaper to carry all of them)
+    QStringList required = m_required;
+    for (const QStringList *group : {&kTypes, &kRatings, &kResolutions}) {
+        QStringList picked;
+        for (const QString &t : std::as_const(required))
+            if (group->contains(t, Qt::CaseInsensitive))
+                picked << t;
+        if (picked.size() < 2)
+            continue;
+        for (const QString &t : std::as_const(picked))
+            required.removeAll(t);
+        for (const QString &t : *group)
+            if (!picked.contains(t, Qt::CaseInsensitive) && !excluded.contains(t, Qt::CaseInsensitive))
+                excluded << t;
+    }
+    for (int i = 0; i < required.size(); ++i)
+        q.addQueryItem(QStringLiteral("requiredtags[%1]").arg(i), required[i]);
     for (int i = 0; i < excluded.size(); ++i)
         q.addQueryItem(QStringLiteral("excludedtags[%1]").arg(i), excluded[i]);
 
@@ -270,7 +328,7 @@ void WorkshopQuery::request(bool append)
         if (queryType == 3)
             q.addQueryItem("days", QString::number(m_days > 0 ? m_days : 7));
     }
-    url.setQuery(q);
+    setEncodedQuery(url, q);
 
     QNetworkRequest req(url);
     req.setTransferTimeout(20000);
@@ -293,7 +351,7 @@ void WorkshopQuery::onReply(QNetworkReply *reply, bool append)
         if (http == 401 || http == 403)
             setError(tr("Steam rejected the API key (HTTP %1). Check it in Settings.").arg(http));
         else
-            setError(tr("Couldn't reach Steam: %1").arg(reply->errorString()));
+            setError(tr("Couldn't reach Steam: %1").arg(SafeError(reply, http)));
         return;
     }
     const QJsonObject resp = QJsonDocument::fromJson(reply->readAll()).object().value("response").toObject();
@@ -319,7 +377,11 @@ void WorkshopQuery::onReply(QNetworkReply *reply, bool append)
                          [](const QVariantMap &a, const QVariantMap &b) { return a["views"].toDouble() > b["views"].toDouble(); });
 
     m_total = resp.value("total").toInt();
+    const QString prevCursor = m_cursor;
     m_cursor = resp.value("next_cursor").toString();
+    m_lastRaw = raw.size();
+    if (append && m_cursor == prevCursor) // Steam handed back the same page: the end
+        m_cursor.clear();
     if (!m_creator.isEmpty()) {
         if (append)
             ++m_page;
@@ -363,7 +425,7 @@ void WorkshopQuery::fetchNames()
     QUrlQuery q;
     q.addQueryItem("key", key);
     q.addQueryItem("steamids", missing.join(','));
-    url.setQuery(q);
+    setEncodedQuery(url, q);
     QNetworkReply *r = m_nam.get(QNetworkRequest(url));
     connect(r, &QNetworkReply::finished, this, [this, r, missing] {
         r->deleteLater();
@@ -475,12 +537,12 @@ void WorkshopApi::fetchDetails(const QString &id)
     q.addQueryItem("includevotes", "true");
     q.addQueryItem("includeadditionalpreviews", "false");
     q.addQueryItem("short_description", "false");
-    url.setQuery(q);
+    setEncodedQuery(url, q);
     QNetworkReply *r = m_nam.get(QNetworkRequest(url));
     connect(r, &QNetworkReply::finished, this, [this, r, id] {
         r->deleteLater();
         if (r->error() != QNetworkReply::NoError) {
-            Q_EMIT detailsFailed(id, r->errorString());
+            Q_EMIT detailsFailed(id, SafeError(r, r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt()));
             return;
         }
         const QJsonArray arr = QJsonDocument::fromJson(r->readAll()).object().value("response").toObject().value("publishedfiledetails").toArray();
@@ -503,13 +565,7 @@ QVariantList WorkshopApi::tagCategories() const
     return {
         cat("Type", kTypes),
         cat("Age rating", kRatings),
-        // Steam's exact tag strings (ultrawide / multi-monitor tags carry a prefix)
-        cat("Resolution", {"Ultrawide 3440 x 1440", "Ultrawide 2560 x 1080", "Ultrawide Standard Definition",
-                           "3840 x 2160", "2560 x 1440", "1920 x 1080", "1366 x 768", "1280 x 720", "Standard Definition",
-                           "Dual 3840 x 1080", "Dual 5120 x 1440", "Dual 7680 x 2160", "Dual Standard Definition",
-                           "Triple 5760 x 1080", "Triple 7680 x 1440", "Triple 11520 x 2160", "Triple Standard Definition",
-                           "Portrait 1080 x 1920", "Portrait 1440 x 2560", "Portrait 2160 x 3840", "Portrait Standard Definition",
-                           "Other resolution", "Dynamic resolution"}),
+        cat("Resolution", kResolutions),
         cat("Genre", {"Abstract", "Animal", "Anime", "Cartoon", "CGI", "Cyberpunk", "Fantasy", "Game", "Girls", "Guys",
                       "Landscape", "Medieval", "Memes", "MMD", "Music", "Nature", "Pixel art", "Relaxing", "Retro",
                       "Sci-Fi", "Sports", "Technology", "Television", "Vehicle", "Unspecified"}),
@@ -562,6 +618,40 @@ void WorkshopApi::openInBrowser(const QString &id) const
 void WorkshopApi::openSteamApiKeyPage() const
 {
     QDesktopServices::openUrl(QUrl(QStringLiteral("https://steamcommunity.com/dev/apikey")));
+}
+
+bool WorkshopApi::steamRunning() const
+{
+    // the Steam client's main process is called "steam" (native, Flatpak and Snap alike)
+    const QDir proc(QStringLiteral("/proc"));
+    const uint uid = getuid();
+    for (const QString &pid : proc.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+        bool num = false;
+        pid.toUInt(&num);
+        if (!num)
+            continue;
+        QFile comm(QStringLiteral("/proc/%1/comm").arg(pid));
+        if (!comm.open(QIODevice::ReadOnly))
+            continue;
+        const QByteArray name = comm.readAll().trimmed();
+        if (name != "steam" && name != "steamwebhelper")
+            continue;
+        if (QFileInfo(QStringLiteral("/proc/") + pid).ownerId() == uid)
+            return true;
+    }
+    return false;
+}
+
+bool WorkshopApi::startSteam() const
+{
+    // -silent: start in the tray, no window popping up
+    if (!QStandardPaths::findExecutable(QStringLiteral("steam")).isEmpty()
+        && QProcess::startDetached(QStringLiteral("steam"), {QStringLiteral("-silent")}))
+        return true;
+    if (!QStandardPaths::findExecutable(QStringLiteral("flatpak")).isEmpty()
+        && QProcess::startDetached(QStringLiteral("flatpak"), {QStringLiteral("run"), QStringLiteral("com.valvesoftware.Steam"), QStringLiteral("-silent")}))
+        return true;
+    return QDesktopServices::openUrl(QUrl(QStringLiteral("steam://open/main")));
 }
 
 bool WorkshopApi::isInstalled(const QString &id) const

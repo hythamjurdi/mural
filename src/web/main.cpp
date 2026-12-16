@@ -11,14 +11,31 @@
 #include <QJsonObject>
 #include <QProcess>
 #include <QQmlApplicationEngine>
+#include <QJsonArray>
+#include <QMouseEvent>
+#include <cstdio>
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
+#include "mediawatcher.h"
+#include <QQuickWindow>
+#include <QImage>
+#include <QBuffer>
 #include <QQmlContext>
+#include <QRegularExpression>
 #include <QSocketNotifier>
 #include <QStandardPaths>
 #include <QTimer>
 #include <QUrl>
 #include <QtWebEngineQuick>
+#include <QMimeDatabase>
+#include <QQuickWebEngineProfile>
+#include <QWebEngineUrlRequestJob>
+#include <QWebEngineUrlScheme>
+#include <QWebEngineUrlSchemeHandler>
 
 #include <cmath>
+#include <memory>
 #include <complex>
 #include <unistd.h>
 #include <vector>
@@ -135,11 +152,54 @@ private:
 };
 
 // ------------------------------------------------------------------------------------
+// Mural: serves one wallpaper's folder as mural-wp://<name>/..., so a web wallpaper reads its
+// own files and nothing else on the computer (file:// pages with file access could read any
+// file the user can, ~/.ssh included, and send it anywhere). Each wallpaper also gets its own
+// origin, so its saved settings (localStorage) aren't readable by other wallpapers.
+static const QByteArray kScheme = "mural-wp";
+
+class FolderScheme : public QWebEngineUrlSchemeHandler
+{
+public:
+    explicit FolderScheme(const QString &root, QObject *parent)
+        : QWebEngineUrlSchemeHandler(parent)
+        , m_root(root)
+    {
+    }
+
+    void requestStarted(QWebEngineUrlRequestJob *job) override
+    {
+        if (job->requestMethod() != "GET" && job->requestMethod() != "HEAD") {
+            job->fail(QWebEngineUrlRequestJob::RequestDenied);
+            return;
+        }
+        const QString rel = job->requestUrl().path(QUrl::FullyDecoded);
+        const QString abs = QFileInfo(m_root + QLatin1Char('/') + rel).canonicalFilePath();
+        if (abs.isEmpty() || !abs.startsWith(m_root + QLatin1Char('/')) || !QFileInfo(abs).isFile()) {
+            job->fail(QWebEngineUrlRequestJob::UrlNotFound);
+            return;
+        }
+        auto *f = new QFile(abs, job);
+        if (!f->open(QIODevice::ReadOnly)) {
+            job->fail(QWebEngineUrlRequestJob::RequestDenied);
+            return;
+        }
+        const QString mime = m_mime.mimeTypeForFile(abs, QMimeDatabase::MatchExtension).name();
+        job->reply(mime.toUtf8(), f);
+    }
+
+private:
+    QString m_root;
+    QMimeDatabase m_mime;
+};
+
+// ------------------------------------------------------------------------------------
 class Controller : public QObject
 {
     Q_OBJECT
     Q_PROPERTY(QUrl url MEMBER url CONSTANT)
     Q_PROPERTY(int fps MEMBER fps CONSTANT)
+    Q_PROPERTY(double renderScale MEMBER renderScale CONSTANT) // <1: page drawn smaller, scaled up
     Q_PROPERTY(int width MEMBER width CONSTANT)
     Q_PROPERTY(int height MEMBER height CONSTANT)
     Q_PROPERTY(bool muted MEMBER muted NOTIFY audioChanged)
@@ -148,13 +208,30 @@ class Controller : public QObject
     Q_PROPERTY(bool audioReactive MEMBER audioReactive CONSTANT)
     Q_PROPERTY(QVariantList span MEMBER span CONSTANT) // x, y, w, h, canvasW, canvasH; empty = whole page
     Q_PROPERTY(QString shim READ shim CONSTANT)
+    Q_PROPERTY(bool fileAccess MEMBER fileAccess CONSTANT)
+    Q_PROPERTY(bool consoleLog MEMBER consoleLog CONSTANT) // MURAL_WEB_CONSOLE=1: page console to stderr
 
 public:
     QUrl url;
     int fps = 30, width = 1920, height = 1080, volume = 50;
+    double renderScale = 1.0;
     bool muted = true, paused = false, audioReactive = true;
     QVariantMap defaults, user;
     QVariantList span;
+    bool fileAccess = false;
+    QString entryFile;             // the wallpaper's index.html on disk
+    bool consoleLog = qEnvironmentVariableIntValue("MURAL_WEB_CONSOLE") == 1;       // MURAL_WEB_FILE_ACCESS=1: the old file:// way
+    QString schemeRoot;            // the wallpaper's folder, served as mural-wp://
+
+    // Called by the page's profile before the page loads.
+    Q_INVOKABLE void installScheme(QObject *profile)
+    {
+        auto *p = qobject_cast<QQuickWebEngineProfile *>(profile);
+        if (!p || schemeRoot.isEmpty())
+            return;
+        if (!p->urlSchemeHandler(kScheme))
+            p->installUrlSchemeHandler(kScheme, new FolderScheme(schemeRoot, this));
+    }
 
     Q_INVOKABLE QVariantMap allProperties() const
     {
@@ -183,11 +260,58 @@ public:
   var listeners = [];
   window.wallpaperRegisterAudioListener = function (cb) { listeners.push(cb); console.log("__MURAL_AUDIO__"); };
   window.__muralAudio = function (a) { for (var i = 0; i < listeners.length; i++) { try { listeners[i](a); } catch (e) {} } };
-  var noop = function () {};
-  ["wallpaperRegisterMediaStatusListener", "wallpaperRegisterMediaPropertiesListener",
-   "wallpaperRegisterMediaThumbnailListener", "wallpaperRegisterMediaPlaybackListener",
-   "wallpaperRegisterMediaTimelineListener"].forEach(function (n) { window[n] = noop; });
+  // Media integration (what the desktop's players are playing): Mural starts watching the
+  // players when a page registers a listener; the last value of each kind is replayed to a
+  // listener registered later.
+  window.wallpaperMediaIntegration = { PLAYBACK_STOPPED: 0, PLAYBACK_PLAYING: 1, PLAYBACK_PAUSED: 2 };
+  var media = {}, mediaLast = {}, mediaAsked = false;
+  ["Status", "Properties", "Thumbnail", "Playback", "Timeline"].forEach(function (k) {
+    window["wallpaperRegisterMedia" + k + "Listener"] = function (cb) {
+      media[k] = cb;
+      if (!mediaAsked) { mediaAsked = true; console.log("__MURAL_MEDIA__"); }
+      if (mediaLast[k]) { try { cb(mediaLast[k]); } catch (e) {} }
+    };
+  });
+  window.__muralMedia = function (k, ev) {
+    mediaLast[k] = ev;
+    if (media[k]) { try { media[k](ev); } catch (e) {} }
+  };
   window.wallpaperRequestRandomFileForProperty = function (name, cb) {};
+
+  // fetch() of the wallpaper's own files (mural-wp://): done through XMLHttpRequest, which every
+  // Qt version serves from a custom scheme (fetch only from Qt 6.6, and not in every case)
+  var nativeFetch = window.fetch;
+  if (nativeFetch && location.protocol === "mural-wp:") {
+    window.fetch = function (input, init) {
+      var url;
+      try { url = new URL(input && input.url ? input.url : String(input), document.baseURI); } catch (e) { return nativeFetch.apply(this, arguments); }
+      if (url.protocol !== "mural-wp:") return nativeFetch.apply(this, arguments);
+      var method = (init && init.method) || (input && input.method) || "GET";
+      var signal = (init && init.signal) || (input && input.signal);
+      return new Promise(function (resolve, reject) {
+        var x = new XMLHttpRequest();
+        x.open(method, url.href);
+        x.responseType = "arraybuffer";
+        x.onload = function () {
+          var status = x.status || 200;
+          var headers = {};
+          var type = x.getResponseHeader("Content-Type");
+          if (type) headers["Content-Type"] = type;
+          try {
+            var r = new Response(status === 204 ? null : x.response, { status: status, statusText: x.statusText || "OK", headers: headers });
+            try { Object.defineProperty(r, "url", { value: url.href }); } catch (e) {}
+            resolve(r);
+          } catch (e) { reject(e); }
+        };
+        x.onerror = function () { reject(new TypeError("Failed to fetch")); };
+        if (signal) {
+          if (signal.aborted) { reject(new DOMException("The operation was aborted.", "AbortError")); return; }
+          signal.addEventListener("abort", function () { x.abort(); reject(new DOMException("The operation was aborted.", "AbortError")); });
+        }
+        x.send(init && init.body !== undefined ? init.body : null);
+      });
+    };
+  }
 
   // FPS cap + pause for requestAnimationFrame-driven wallpapers.
   var raf = window.requestAnimationFrame.bind(window), caf = window.cancelAnimationFrame.bind(window);
@@ -239,7 +363,7 @@ public:
 
     void loadDefaults()
     {
-        const QString dir = QFileInfo(url.toLocalFile()).absolutePath();
+        const QString dir = QFileInfo(entryFile.isEmpty() ? url.toLocalFile() : entryFile).absolutePath();
         QFile f(dir + "/project.json");
         if (!f.open(QIODevice::ReadOnly))
             return;
@@ -248,9 +372,26 @@ public:
             defaults[it.key()] = it.value().toObject().value("value").toVariant();
     }
 
+    // Mural: media integration for the page (MPRIS players), started on the page's request
+    Q_INVOKABLE void startMedia()
+    {
+        if (m_media)
+            return;
+        m_media = new MediaWatcher(256, this);
+        connect(m_media, &MediaWatcher::mediaChanged, this, &Controller::onMedia);
+        connect(m_media, &MediaWatcher::artChanged, this, &Controller::onArt);
+        sendMedia(QStringLiteral("Status"), QJsonObject{{QStringLiteral("enabled"), true}});
+        onArt(QImage()); // until the first cover arrives
+    }
+
     void handle(const QJsonObject &msg)
     {
         const QString cmd = msg.value("cmd").toString();
+        if (cmd == QLatin1String("pointer") || cmd == QLatin1String("click") || cmd == QLatin1String("down") || cmd == QLatin1String("up")) {
+            const int kind = cmd == QLatin1String("click") ? 1 : cmd == QLatin1String("down") ? 2 : cmd == QLatin1String("up") ? 3 : 0;
+            Q_EMIT mouse(kind, msg.value("x").toDouble(0.5), msg.value("y").toDouble(0.5));
+            return;
+        }
         if (cmd == QLatin1String("pause") || cmd == QLatin1String("resume")) {
             paused = cmd == QLatin1String("pause");
             if (paused)
@@ -266,8 +407,102 @@ public:
         }
     }
 
+Q_SIGNALS:
+    void mediaScript(const QString &js);
+    void mouse(int kind, double x, double y); // 0 move, 1 click, 2 button down, 3 button up
+
 private:
     AudioSpectrum m_audio;
+    MediaWatcher *m_media = nullptr;
+    QHash<QString, QString> m_mediaSent;
+    QJsonObject m_colors;
+    bool m_thumbQueued = false;
+    QString m_thumb = QStringLiteral("data:image/png;base64,");
+
+    static QString hex(const QJsonValue &v)
+    {
+        const QStringList c = v.toString().split(QLatin1Char(' '), Qt::SkipEmptyParts);
+        if (c.size() < 3)
+            return QStringLiteral("#000000");
+        QString out = QStringLiteral("#");
+        for (int i = 0; i < 3; i++)
+            out += QStringLiteral("%1").arg(qBound(0, int(std::lround(c[i].toDouble() * 255)), 255), 2, 16, QLatin1Char('0'));
+        return out;
+    }
+
+    void sendMedia(const QString &kind, const QJsonObject &ev)
+    {
+        const QString payload = QString::fromUtf8(QJsonDocument(ev).toJson(QJsonDocument::Compact));
+        if (m_mediaSent.value(kind) == payload)
+            return;
+        m_mediaSent.insert(kind, payload);
+        Q_EMIT mediaScript(QStringLiteral("window.__muralMedia && window.__muralMedia('%1', %2)").arg(kind, payload));
+    }
+
+    void sendThumbnail()
+    {
+        const bool has = m_thumb.size() > 22;
+        QJsonObject ev{{QStringLiteral("thumbnail"), m_thumb}};
+        for (const char *k : {"primaryColor", "secondaryColor", "tertiaryColor", "textColor", "highContrastColor"})
+            ev.insert(QLatin1String(k), has ? hex(m_colors.value(QLatin1String(k))) : QStringLiteral("#000000"));
+        sendMedia(QStringLiteral("Thumbnail"), ev);
+    }
+
+    void onMedia(const QString &json)
+    {
+        const QJsonObject o = QJsonDocument::fromJson(json.toUtf8()).object();
+        const QString state = o.value(QStringLiteral("state")).toString();
+        const bool any = state != QLatin1String("stopped");
+        QStringList genres;
+        for (const auto &g : o.value(QStringLiteral("genres")).toArray())
+            genres << g.toString();
+        sendMedia(QStringLiteral("Properties"), QJsonObject{
+            {QStringLiteral("title"), o.value(QStringLiteral("title")).toString()},
+            {QStringLiteral("artist"), o.value(QStringLiteral("artist")).toString()},
+            {QStringLiteral("subTitle"), QString()},
+            {QStringLiteral("albumTitle"), o.value(QStringLiteral("album")).toString()},
+            {QStringLiteral("albumArtist"), o.value(QStringLiteral("albumArtist")).toString()},
+            {QStringLiteral("genres"), genres.join(QStringLiteral(", "))},
+            {QStringLiteral("contentType"), any ? QStringLiteral("music") : QString()}});
+        sendMedia(QStringLiteral("Playback"), QJsonObject{
+            {QStringLiteral("state"), state == QLatin1String("playing") ? 1 : state == QLatin1String("paused") ? 2 : 0}});
+        sendMedia(QStringLiteral("Timeline"), QJsonObject{
+            {QStringLiteral("position"), std::floor(o.value(QStringLiteral("position")).toDouble())},
+            {QStringLiteral("duration"), std::floor(o.value(QStringLiteral("duration")).toDouble())}});
+        const QJsonObject colors = o.value(QStringLiteral("thumbnail")).toObject();
+        if (!colors.isEmpty() && colors != m_colors) {
+            m_colors = colors;
+            thumbnailSoon();
+        }
+        if (!any && m_thumb.size() > 22) // nothing plays: no cover
+            onArt(QImage());
+    }
+
+    void onArt(const QImage &art)
+    {
+        QString t = QStringLiteral("data:image/png;base64,");
+        if (!art.isNull()) {
+            QByteArray png;
+            QBuffer b(&png);
+            b.open(QIODevice::WriteOnly);
+            art.save(&b, "PNG");
+            t += QString::fromLatin1(png.toBase64());
+        }
+        m_thumb = t;
+        thumbnailSoon();
+    }
+
+    // the cover and its colours arrive one right after the other: send them together
+    void thumbnailSoon()
+    {
+        if (m_thumbQueued)
+            return;
+        m_thumbQueued = true;
+        QTimer::singleShot(0, this, [this] {
+            m_thumbQueued = false;
+            sendThumbnail();
+        });
+    }
 };
 
 static QByteArray chromiumFlags(int mode, bool software)
@@ -290,8 +525,31 @@ static QByteArray chromiumFlags(int mode, bool software)
     return f.join(' ');
 }
 
+// Memory: glibc keeps memory freed by Chromium's threads (texture uploads, image decodes) in
+// 64 MB per-thread pools and rarely gives it back, so a page that loads big pictures stays
+// hundreds of MB larger than it needs. Large blocks get their own mapping (returned on free)
+// and the pools are trimmed now and then. Children (the page's process) get the same through
+// GLIBC_TUNABLES. Measured: a page with sixteen 2048x2048 textures 1047 -> 857 MB, same CPU.
+static void leanMalloc()
+{
+#if defined(__GLIBC__)
+    if (qEnvironmentVariableIntValue("MURAL_WEB_DEFAULT_MALLOC") == 1)
+        return;
+    mallopt(M_MMAP_THRESHOLD, 1 << 20);
+    mallopt(M_TRIM_THRESHOLD, 4 << 20);
+    QByteArray t = qgetenv("GLIBC_TUNABLES");
+    if (!t.contains("malloc.mmap_threshold")) {
+        if (!t.isEmpty())
+            t += ':';
+        t += "glibc.malloc.mmap_threshold=1048576:glibc.malloc.trim_threshold=4194304";
+        qputenv("GLIBC_TUNABLES", t);
+    }
+#endif
+}
+
 int main(int argc, char *argv[])
 {
+    leanMalloc();
     // Chromium flags must be set before anything WebEngine-related starts: peek at argv.
     int mode = 1;
     bool software = false;
@@ -303,11 +561,25 @@ int main(int argc, char *argv[])
             software = true;
     }
     qputenv("QTWEBENGINE_CHROMIUM_FLAGS", chromiumFlags(mode, software));
+    // No input method: wallpapers never take typing, and on some compositors Qt's Wayland
+    // input method crashes the moment a click focuses something in the page.
+    if (qEnvironmentVariableIsEmpty("MURAL_WEB_KEEP_IM"))
+        qputenv("QT_IM_MODULE", "none");
     if (software)
         qputenv("QT_QUICK_BACKEND", "software");
     if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM"))
         qputenv("QT_QPA_PLATFORM", "wayland");
 
+    {
+        QWebEngineUrlScheme s(kScheme);
+        s.setSyntax(QWebEngineUrlScheme::Syntax::Host);
+        QWebEngineUrlScheme::Flags fl = QWebEngineUrlScheme::SecureScheme | QWebEngineUrlScheme::CorsEnabled;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+        fl |= QWebEngineUrlScheme::FetchApiAllowed;
+#endif
+        s.setFlags(fl);
+        QWebEngineUrlScheme::registerScheme(s);
+    }
     QtWebEngineQuick::initialize();
     QGuiApplication app(argc, argv);
     QGuiApplication::setApplicationName(QStringLiteral("mural-web"));
@@ -319,6 +591,7 @@ int main(int argc, char *argv[])
         {"width", "Width", "px", "1920"},
         {"height", "Height", "px", "1080"},
         {"fps", "Frame rate cap", "fps", "30"},
+        {"render-scale", "Draw the page at this fraction of the window size and scale it up (0.25-1)", "scale", "1"},
         {"memory-mode", "0 normal, 1 lean, 2 minimal", "mode", "1"},
         {"volume", "Volume 0-100", "v", "50"},
         {"muted", "Start muted"},
@@ -332,9 +605,27 @@ int main(int argc, char *argv[])
 
     Controller ctl;
     ctl.url = QUrl(p.value("url"));
+    ctl.fileAccess = qEnvironmentVariableIntValue("MURAL_WEB_FILE_ACCESS") == 1;
+    if (ctl.url.isLocalFile())
+        ctl.entryFile = ctl.url.toLocalFile();
+    if (ctl.url.isLocalFile() && !ctl.fileAccess) {
+        const QFileInfo entry(ctl.url.toLocalFile());
+        ctl.schemeRoot = entry.dir().canonicalPath();
+        QString host = entry.dir().dirName().toLower();
+        host.remove(QRegularExpression(QStringLiteral("[^a-z0-9]")));
+        host = QStringLiteral("w") + host.left(60);
+        QUrl u;
+        u.setScheme(QString::fromLatin1(kScheme));
+        u.setHost(host);
+        u.setPath(QLatin1Char('/') + entry.fileName());
+        u.setQuery(ctl.url.query());
+        u.setFragment(ctl.url.fragment());
+        ctl.url = u;
+    }
     ctl.width = p.value("width").toInt();
     ctl.height = p.value("height").toInt();
     ctl.fps = p.value("fps").toInt();
+    ctl.renderScale = qBound(0.25, p.value("render-scale").toDouble(), 1.0);
     ctl.volume = p.value("volume").toInt();
     ctl.muted = p.isSet("muted");
     ctl.audioReactive = p.isSet("audio-reactive");
@@ -373,6 +664,46 @@ int main(int argc, char *argv[])
     engine.load(QUrl(QStringLiteral("qrc:/mural-web/main.qml")));
     if (engine.rootObjects().isEmpty())
         return 2;
+    // Mural: the desktop's mouse (sent by the plugin when "react to the mouse" is on) as real
+    // mouse events, so pages get hover, mousemove and clicks
+    if (auto *win = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst())) {
+        auto held = std::make_shared<bool>(false);
+        auto logged = std::make_shared<int>(0);
+        QObject::connect(&ctl, &Controller::mouse, win, [win, held, logged](int kind, double x, double y) {
+            // the first few button events go to Mural's log (muralctl diag): shows whether clicks arrive
+            if (kind != 0 && *logged < 12) {
+                ++*logged;
+                fprintf(stderr, "mouse: %s at %.3f,%.3f\n", kind == 1 ? "click" : kind == 2 ? "down" : "up", x, y);
+                fflush(stderr);
+            }
+            const QPointF pos(x * win->width(), y * win->height());
+            const QPointF global = win->mapToGlobal(pos);
+            auto send = [&](QEvent::Type t, Qt::MouseButton b, Qt::MouseButtons bs) {
+                QMouseEvent e(t, pos, global, b, bs, Qt::NoModifier);
+                QCoreApplication::sendEvent(win, &e);
+            };
+            const Qt::MouseButtons now = *held ? Qt::LeftButton : Qt::NoButton;
+            send(QEvent::MouseMove, Qt::NoButton, now);
+            if ((kind == 1 || kind == 2) && !*held) {
+                send(QEvent::MouseButtonPress, Qt::LeftButton, Qt::LeftButton);
+                *held = true;
+            }
+            if ((kind == 1 || kind == 3) && *held) {
+                send(QEvent::MouseButtonRelease, Qt::LeftButton, Qt::NoButton);
+                *held = false;
+            }
+        });
+    }
+#if defined(__GLIBC__)
+    // hand freed memory back to the system: shortly after the page has loaded, then every minute
+    QTimer trimTimer;
+    QObject::connect(&trimTimer, &QTimer::timeout, [&trimTimer] {
+        malloc_trim(0);
+        trimTimer.setInterval(60 * 1000);
+    });
+    if (qEnvironmentVariableIntValue("MURAL_WEB_DEFAULT_MALLOC") != 1)
+        trimTimer.start(20 * 1000);
+#endif
     return app.exec();
 }
 

@@ -38,7 +38,7 @@ ColumnLayout {
     FormSection { title: "Memory"; description: "Every wallpaper runs in its own process, so its memory is fully released when it stops." }
     FormRow {
         label: "Web wallpaper memory mode"
-        help: "Lean: one browser process, GPU work in-process, capped JS heap (recommended). Minimal: everything in one process, lowest RAM but a bad page can take the whole wallpaper down (it restarts automatically)."
+        help: "Lean: one browser process, GPU work in-process, capped JS heap (recommended). Minimal: everything in one process, lowest RAM but a bad page can take the whole wallpaper down (it restarts automatically), and pages run without Chromium's sandbox: use it only with web wallpapers you trust."
         ComboBox {
             implicitContentWidthPolicy: ComboBox.WidestTextWhenCompleted
             model: ["Normal (most compatible)", "Lean (recommended)", "Minimal (lowest RAM, single process, no sandbox)"]
@@ -82,7 +82,7 @@ ColumnLayout {
     }
     FormRow {
         label: "Render resolution"
-        help: "Draws scene wallpapers at a lower resolution and scales them up to the screen. 75% uses roughly half the GPU of 100% and is hard to tell apart on a 3440x1440 screen. Restarts the scene."
+        help: "Draws scene and web wallpapers at a lower resolution and scales them up to the screen. 75% uses roughly half the GPU of 100% and is hard to tell apart on a 3440x1440 screen; web wallpapers also use less video memory. Restarts the wallpaper."
         ComboBox {
             implicitContentWidthPolicy: ComboBox.WidestTextWhenCompleted
             readonly property var values: [1.0, 0.85, 0.75, 0.66, 0.5]
@@ -137,8 +137,8 @@ ColumnLayout {
     }
     FormRow {
         label: "Mouse"
-        help: "Lets scenes follow the mouse over empty desktop: parallax, hover and click effects. Off by default; it only sees the pointer where no window covers the desktop."
-        CheckBox { text: "Scenes react to the mouse"; checked: page.cfgRoot.cfg_SceneMouse; onToggled: page.cfgRoot.cfg_SceneMouse = checked }
+        help: "Lets scenes and web wallpapers follow the mouse over empty desktop: parallax, hover, and clicks on buttons in web wallpapers. Off by default; it only sees the pointer where no window or desktop icon covers the wallpaper."
+        CheckBox { text: "Scenes and web wallpapers react to the mouse"; checked: page.cfgRoot.cfg_SceneMouse; onToggled: page.cfgRoot.cfg_SceneMouse = checked }
     }
     FormRow {
         label: ""

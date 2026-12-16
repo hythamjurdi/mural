@@ -6,6 +6,8 @@ Mural plays your Wallpaper Engine wallpapers (**video, scene and web**) as your 
 
 It reads the wallpapers you subscribe to through Steam (Wallpaper Engine installed with Proton). Wallpaper Engine itself never runs.
 
+What's new: see the [changelog](CHANGELOG.md).
+
 ## Highlights
 
 - **Light:** a 3440×1440 60 fps video wallpaper uses about **170 MB of RAM**, half of what mpv needs. Frames are decoded and drawn on the GPU and never pass through system memory.

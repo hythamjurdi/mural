@@ -14,6 +14,13 @@ Drawer {
     readonly property bool working: !!(steam && steam.busy)
     property var item: ({})
     property bool waitingForDownload: false
+    // Mural: the Steam client does the downloading; say so when it isn't running
+    property bool steamUp: true
+    Timer {
+        interval: 3000; repeat: true; triggeredOnStart: true
+        running: drawer.visible && (drawer.waitingForDownload || drawer.subscribedRemotely) && !drawer.localPath
+        onTriggered: drawer.steamUp = WorkshopApi.steamRunning()
+    }
     readonly property string localPath: item.id ? (WorkshopApi.installedPath(item.id) || library.pathForId(item.id)) : ""
     signal apply(int screen, string path)
     signal showAuthor(string steamId, string name)
@@ -84,7 +91,7 @@ Drawer {
                     highlighted: true
                     icon.name: "download"
                     enabled: !drawer.working && !drawer.subscribedRemotely
-                    text: drawer.subscribedRemotely ? "Subscribed — Steam is downloading…"
+                    text: drawer.subscribedRemotely ? (drawer.steamUp ? "Subscribed — Steam is downloading…" : "Subscribed — waiting for Steam")
                           : drawer.working ? "Subscribing…"
                           : drawer.steam && drawer.steam.signedIn ? "Subscribe" : "Sign in to Steam and subscribe"
                     onClicked: {
@@ -130,8 +137,23 @@ Drawer {
                 ToolButton { icon.name: "internet-web-browser"; ToolTip.visible: hovered; ToolTip.text: "Open in browser"; onClicked: WorkshopApi.openInBrowser(drawer.item.id) }
                 ToolButton { icon.name: "edit-copy"; ToolTip.visible: hovered; ToolTip.text: "Copy Workshop ID"; onClicked: Mural.copyToClipboard(drawer.item.id) }
             }
+            RowLayout {
+                visible: (drawer.waitingForDownload || drawer.subscribedRemotely) && !drawer.localPath && !drawer.steamUp
+                Layout.fillWidth: true
+                Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    color: "#f67400"
+                    text: "⚠ Steam isn't running, so nothing downloads yet. The subscription is saved: it downloads as soon as Steam starts."
+                }
+                Button {
+                    text: "Start Steam"
+                    icon.name: "steam"
+                    onClicked: { WorkshopApi.startSteam(); drawer.steamUp = true }
+                }
+            }
             Label {
-                visible: drawer.waitingForDownload && !drawer.localPath
+                visible: drawer.waitingForDownload && !drawer.localPath && drawer.steamUp
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
                 opacity: 0.8

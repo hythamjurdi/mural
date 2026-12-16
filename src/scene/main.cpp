@@ -8,6 +8,8 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QQmlApplicationEngine>
+#include <QImage>
+#include "sandbox.h"
 #include <QQmlContext>
 #include <QQuickWindow>
 #include <QSocketNotifier>
@@ -26,6 +28,7 @@
 
 #include "SceneBackend.hpp"
 #include "mediawatcher.h"
+#include "MediaArt.hpp"
 #include "WPSceneScriptHost.hpp"
 
 #include <unistd.h>
@@ -131,6 +134,7 @@ int main(int argc, char *argv[])
         {"video", "Play this video file as the wallpaper (instead of --source); --fps 0 = the video's own rate", "file"},
         {"prepare-only", "With --video: write the video scene, print its folder and exit (for tests)"},
         {"low-vram", "Video memory saving mode: layer effects at the size shown, pictures no larger than the screen needs"},
+        {"no-lockdown", "Don't lock this process down (Landlock): it may then read any of your files"},
     });
     p.addHelpOption();
     p.process(app);
@@ -239,8 +243,46 @@ int main(int argc, char *argv[])
 
     // Song title / artist / play state for scenes using Wallpaper Engine's media integration
     std::unique_ptr<MediaWatcher> media;
-    if (!p.isSet("no-media"))
-        media = std::make_unique<MediaWatcher>();
+    if (!p.isSet("no-media")) {
+        media = std::make_unique<MediaWatcher>(wallpaper::media_art::kSize);
+        QObject::connect(media.get(), &MediaWatcher::mediaChanged, [](const QString &json) {
+            wallpaper::WPSceneScriptHost::SetMedia(json.toStdString());
+        });
+        QObject::connect(media.get(), &MediaWatcher::artChanged, [](const QImage &art) {
+            wallpaper::media_art::Set(art.isNull() ? nullptr : reinterpret_cast<const std::uint8_t *>(art.constBits()));
+        });
+    }
+
+    // Lock the process down before any wallpaper file is parsed: read only the system, the
+    // wallpaper's folders and desktop settings; write only caches; no TCP.
+    if (!p.isSet("no-lockdown") && qEnvironmentVariableIntValue("MURAL_NO_LOCKDOWN") != 1) {
+        QStringList reads;
+        if (!source.isEmpty()) {
+            const QFileInfo src(source);
+            reads << src.absolutePath() << QFileInfo(src.absolutePath()).absolutePath(); // + other workshop items
+        }
+        if (!assets.isEmpty())
+            reads << assets;
+        if (p.isSet("video")) {
+            const QFileInfo v(p.value("video"));
+            reads << v.absoluteFilePath() << v.canonicalFilePath();
+        }
+        // album art: players hand out web addresses (Spotify, browsers) or pictures in these places
+        const bool mediaArt = !p.isSet("no-media");
+        if (mediaArt)
+            reads << QDir::homePath() + QStringLiteral("/.mozilla/firefox/firefox-mpris")
+                  << QStandardPaths::writableLocation(QStandardPaths::MusicLocation);
+        const int abi = ApplyRendererSandbox(reads, mediaArt);
+        if (const QByteArray t = qgetenv("MURAL_LOCKDOWN_SELFTEST"); !t.isEmpty()) { // tests: a file that must be out of reach
+            QFile f(QString::fromLocal8Bit(t));
+            fprintf(stderr, "mural-scene: lockdown self-test: %s %s\n", t.constData(), f.open(QIODevice::ReadOnly) ? "READABLE" : "blocked");
+        }
+        if (abi > 0)
+            fprintf(stderr, "mural-scene: lockdown on (Landlock %d): personal files are out of reach%s\n", abi,
+                    mediaArt ? "; web connections only for album art" : ", and the internet");
+        else
+            fprintf(stderr, "mural-scene: lockdown %s\n", abi == 0 ? "unavailable (this kernel has no Landlock)" : "could not be applied");
+    }
 
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty(QStringLiteral("ctl"), &ctl);

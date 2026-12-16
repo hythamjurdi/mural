@@ -94,6 +94,7 @@ private:
     int m_sort = MostPopular, m_days = 7, m_total = 0, m_page = 1;
     QString m_search, m_creator, m_cursor = QStringLiteral("*"), m_error;
     QStringList m_required, m_excluded;
+    int m_lastRaw = 0; // items Steam returned for the last page (before Mural's filters)
     bool m_matchAll = true, m_autoRefresh = true, m_refreshQueued = false, m_hideUnplayable = true;
 };
 
@@ -113,6 +114,9 @@ public:
     Q_INVOKABLE void openInSteam(const QString &id) const;
     Q_INVOKABLE void openInBrowser(const QString &id) const;
     Q_INVOKABLE void openSteamApiKeyPage() const;
+    // Mural: whether the Steam client runs (it does the downloading), and starting it quietly
+    Q_INVOKABLE bool steamRunning() const;
+    Q_INVOKABLE bool startSteam() const;
     Q_INVOKABLE bool isInstalled(const QString &id) const;
     Q_INVOKABLE QString installedPath(const QString &id) const;
 

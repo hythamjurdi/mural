@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-#include "MediaArt.hpp"
 #include "mediawatcher.h"
 
 #include <QDBusArgument>
@@ -10,6 +9,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QDateTime>
 #include <QImage>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
@@ -17,7 +17,6 @@
 #include <algorithm>
 #include <cmath>
 
-#include "WPSceneScriptHost.hpp"
 
 namespace
 {
@@ -111,8 +110,9 @@ QString joined(const QVariant &v)
 }
 } // namespace
 
-MediaWatcher::MediaWatcher(QObject *parent)
+MediaWatcher::MediaWatcher(int artSize, QObject *parent)
     : QObject(parent)
+    , m_artSize(artSize)
 {
     m_debounce.setSingleShot(true);
     m_debounce.setInterval(150);
@@ -149,13 +149,22 @@ void MediaWatcher::refresh()
     // the player that is playing wins; otherwise a paused one; otherwise nothing
     QVariantMap chosen;
     QString chosenState = QStringLiteral("stopped");
+    // (a browser can show up twice: its own entry, often without a cover, and the Plasma
+    // browser integration's with one; the one with a cover wins)
+    auto hasArt = [](const QVariantMap &props) {
+        return !toMap(props.value(QStringLiteral("Metadata"))).value(QStringLiteral("mpris:artUrl")).toString().isEmpty();
+    };
     for (const QString &p : std::as_const(players)) {
         const QVariantMap props = getAll(p);
         const QString status = props.value(QStringLiteral("PlaybackStatus")).toString();
         if (status == QLatin1String("Playing")) {
+            if (chosenState == QLatin1String("playing") && (hasArt(chosen) || !hasArt(props)))
+                continue;
             chosen = props;
             chosenState = QStringLiteral("playing");
-            break;
+            if (hasArt(props))
+                break;
+            continue;
         }
         if (status == QLatin1String("Paused") && chosenState == QLatin1String("stopped")) {
             chosen = props;
@@ -178,10 +187,10 @@ void MediaWatcher::refresh()
         // the picture itself, for wallpapers that show the album art
         if (art != m_artShown || (!art.isEmpty() && m_artPixels.contains(art) && m_artShown.isEmpty())) {
             if (auto px = m_artPixels.constFind(art); !art.isEmpty() && px != m_artPixels.constEnd()) {
-                wallpaper::media_art::Set(reinterpret_cast<const std::uint8_t *>(px->constData()));
+                Q_EMIT artChanged(*px);
                 m_artShown = art;
             } else if (art.isEmpty() || m_artColors.contains(art)) {
-                wallpaper::media_art::Set(nullptr); // no art, or it could not be loaded
+                Q_EMIT artChanged(QImage()); // no art, or it could not be loaded
                 m_artShown = art;
             }
         }
@@ -204,7 +213,7 @@ void MediaWatcher::refresh()
     if (json == m_last)
         return;
     m_last = json;
-    wallpaper::WPSceneScriptHost::SetMedia(json.toStdString());
+    Q_EMIT mediaChanged(json);
 }
 
 void MediaWatcher::fetchArt(const QString &art)
@@ -213,6 +222,21 @@ void MediaWatcher::fetchArt(const QString &art)
         return;
     const QUrl url(art);
     auto done = [this, art](const QImage &img) {
+        // players (Firefox) can name the cover file before they've written it: try again a
+        // few times before giving up on it
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        if (img.isNull() && !m_artTries.contains(art))
+            m_artTries.insert(art, now);
+        if (img.isNull() && now - m_artTries.value(art) < 20000) {
+            if (m_artPending == art)
+                m_artPending.clear();
+            QTimer::singleShot(1500, this, [this] {
+                m_last.clear();
+                scheduleRefresh();
+            });
+            return;
+        }
+        m_artTries.remove(art);
         if (m_artColors.size() > 64)
             m_artColors.clear();
         m_artColors.insert(art, coverColors(img));
@@ -220,14 +244,11 @@ void MediaWatcher::fetchArt(const QString &art)
             m_artPixels.clear();
         if (!img.isNull()) {
             // fills the square like WE (cropped to the middle, not stretched)
-            const int n = wallpaper::media_art::kSize;
+            const int n = m_artSize;
             QImage sq = img.convertToFormat(QImage::Format_RGBA8888)
                             .scaled(n, n, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
             sq = sq.copy((sq.width() - n) / 2, (sq.height() - n) / 2, n, n).convertToFormat(QImage::Format_RGBA8888);
-            QByteArray px(n * n * 4, Qt::Uninitialized);
-            for (int y = 0; y < n; y++)
-                memcpy(px.data() + y * n * 4, sq.constScanLine(y), size_t(n) * 4);
-            m_artPixels.insert(art, px);
+            m_artPixels.insert(art, sq);
         }
         if (m_artPending == art)
             m_artPending.clear();

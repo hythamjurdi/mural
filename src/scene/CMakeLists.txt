@@ -6,7 +6,7 @@ add_subdirectory(${CMAKE_SOURCE_DIR}/third_party/scene-renderer ${CMAKE_CURRENT_
 
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(MURAL_AVFORMAT REQUIRED IMPORTED_TARGET libavformat libavutil)
-qt_add_executable(mural-scene main.cpp mediawatcher.cpp mediawatcher.h videoscene.cpp videoscene.h)
+qt_add_executable(mural-scene main.cpp sandbox.cpp sandbox.h mediawatcher.cpp mediawatcher.h videoscene.cpp videoscene.h)
 qt_add_resources(mural-scene "scene_qml" PREFIX "/mural-scene" FILES main.qml)
 target_link_libraries(mural-scene PRIVATE Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::DBus Qt6::Network wescene-renderer-qml nlohmann_json PkgConfig::MURAL_AVFORMAT)
 set_target_properties(mural-scene PROPERTIES AUTOMOC ON)

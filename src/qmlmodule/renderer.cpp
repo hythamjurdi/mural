@@ -532,6 +532,8 @@ bool Renderer::buildCommand(QString &program, QStringList &args, QProcessEnviron
             args << "--span" << spanArg();
         if (lowVramActive())
             args << "--low-vram";
+        if (!MuralConfig::instance()->lockdown())
+            args << "--no-lockdown";
         env.insert(QStringLiteral("QSG_RHI_BACKEND"), QStringLiteral("opengl"));
         // Decoding normally runs on the renderer's own Vulkan device (frames never leave the
         // GPU); if that failed, FFmpeg gets a device of its own as in 0.7.
@@ -618,6 +620,8 @@ bool Renderer::buildCommand(QString &program, QStringList &args, QProcessEnviron
                 env.insert(QStringLiteral("MURAL_NO_SHADOWS"), QStringLiteral("1"));
             if (lowVramActive())
                 args << "--low-vram";
+            if (!MuralConfig::instance()->lockdown())
+                args << "--no-lockdown";
             const QVariantMap pub = publicProps(m_userProps);
             if (!pub.isEmpty())
                 args << "--props" << QString::fromUtf8(QJsonDocument(QJsonObject::fromVariantMap(pub)).toJson(QJsonDocument::Compact));
@@ -670,6 +674,8 @@ bool Renderer::buildCommand(QString &program, QStringList &args, QProcessEnviron
              << "--fps" << QString::number(qBound(1, m_fps, 240))
              << "--memory-mode" << QString::number(mode)
              << "--volume" << QString::number(m_volume);
+        if (m_sceneRenderScale < 0.999)
+            args << "--render-scale" << QString::number(m_sceneRenderScale);
         if (!m_audioEnabled || m_muted)
             args << "--muted";
         if (m_audioReactive)
@@ -962,8 +968,8 @@ void Renderer::setSceneRenderScale(double v)
         return;
     m_sceneRenderScale = v;
     Q_EMIT settingsChanged();
-    if (m_process && m_engine == QLatin1String("kde-scene"))
-        restart(); // the render size is fixed when the scene starts
+    if (m_process && (m_engine == QLatin1String("kde-scene") || m_engine == QLatin1String("mural-web")))
+        restart(); // the render size is fixed when the renderer starts
 }
 
 void Renderer::setSceneTextureLimit(int v)
@@ -1051,16 +1057,32 @@ void Renderer::setAudioDevice(const QString &v)
 
 void Renderer::pointer(double x, double y)
 {
-    if (!m_sceneMouse || !m_process || m_engine != QLatin1String("kde-scene") || m_paused)
+    if (!m_sceneMouse || !m_process || (m_engine != QLatin1String("kde-scene") && m_engine != QLatin1String("mural-web")) || m_paused)
         return;
     sendWeb({{"cmd", "pointer"}, {"x", qBound(0.0, x, 1.0)}, {"y", qBound(0.0, y, 1.0)}});
 }
 
 void Renderer::click(double x, double y)
 {
-    if (!m_sceneMouse || !m_process || m_engine != QLatin1String("kde-scene") || m_paused)
+    // web pages normally get the button going down and up (press/release); a click is sent only
+    // when the desktop let the tap through but not the press (see WallpaperView.clickAt)
+    if (!m_sceneMouse || !m_process || (m_engine != QLatin1String("kde-scene") && m_engine != QLatin1String("mural-web")) || m_paused)
         return;
     sendWeb({{"cmd", "click"}, {"x", qBound(0.0, x, 1.0)}, {"y", qBound(0.0, y, 1.0)}});
+}
+
+void Renderer::press(double x, double y)
+{
+    if (!m_sceneMouse || !m_process || m_engine != QLatin1String("mural-web") || m_paused)
+        return;
+    sendWeb({{"cmd", "down"}, {"x", qBound(0.0, x, 1.0)}, {"y", qBound(0.0, y, 1.0)}});
+}
+
+void Renderer::release(double x, double y)
+{
+    if (!m_sceneMouse || !m_process || m_engine != QLatin1String("mural-web"))
+        return;
+    sendWeb({{"cmd", "up"}, {"x", qBound(0.0, x, 1.0)}, {"y", qBound(0.0, y, 1.0)}});
 }
 
 bool Renderer::spanValid() const

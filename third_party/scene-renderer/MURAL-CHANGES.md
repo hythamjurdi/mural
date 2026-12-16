@@ -257,3 +257,109 @@ Known gaps:
 
 - (Mural) Right-click menu: "Live stats" entry (opens the live monitor; default instead of the
   wider RAM-numbers entry, which stays available as "RAM usage in the menu").
+
+## 0.9.6
+
+- (Mural) Steam Web API key: error messages no longer quote the request URL (Qt's error text
+  included the key, e.g. on an HTTP 500); ~/.config/mural is 0700 and mural.conf 0600.
+
+## 0.9.7
+
+- (mural-web) Web wallpapers are served from their own folder as mural-wp://<name>/ instead of
+  file:// with local-file access: before, a wallpaper page could read any file of the user
+  (tested: /etc/passwd) and send it out. Own files (XHR, fetch on Qt >= 6.6, images, looping
+  video) still load; paths outside the folder fail; each wallpaper gets its own origin
+  (localStorage no longer shared, so saved page settings reset once). MURAL_WEB_FILE_ACCESS=1
+  restores the old way (default on Qt < 6.6). MURAL_WEB_CONSOLE=1 prints page console messages.
+
+## 0.9.8
+
+- Steam Web API key in the desktop keyring (freedesktop Secret Service: KDE Wallet, GNOME
+  Keyring...; src/qmlmodule/secretstore.cpp, plain QtDBus, no new dependency). Moved there from
+  mural.conf the first time it is read; mural.conf keeps it only when no keyring is open. Never
+  prompts when saving; reading prompts (the keyring's own dialog) only when the wallet holding
+  Mural's key is closed. Loaded on first use, so plasmashell never touches the keyring.
+- mural-scene locks itself down with Landlock before parsing any wallpaper (src/scene/sandbox.cpp):
+  read-only system, wallpaper folder + its workshop siblings, assets, desktop settings, fonts,
+  icons, GPU layers; read-write caches, /dev, /tmp, runtime dir, own /proc; no TCP; other
+  processes' /proc entries closed. Tested: three scenes and a video under strace with
+  no denied file access, video pixel-identical; home files, /proc/1/environ and TCP refused.
+  Advanced → Renderer lockdown (on) / --no-lockdown / MURAL_NO_LOCKDOWN=1 turn it off.
+
+## 0.9.9
+
+- Web wallpapers get Wallpaper Engine's media integration (status, properties, thumbnail as a
+  PNG data URL with colours, playback, timeline) from the desktop's MPRIS players; mural-web
+  starts watching only when a page registers a media listener. MediaWatcher now emits signals
+  (shared by mural-scene and mural-web).
+- Web wallpapers get the desktop's mouse (move, click) when "react to the mouse" is on.
+- Fixed in 0.9.7's mural-wp:// change: web wallpapers' property defaults from project.json
+  weren't loaded.
+- Renderer lockdown: with media integration on, TCP 80/443/53 stay open for album art (players
+  hand out web addresses); Firefox's MPRIS art folder and ~/Music readable.
+- Workshop details: subscribing while Steam isn't running says so, with a "Start Steam" button.
+- Browse: "Most popular" with few results explains the trending window, "Show all time" button.
+
+## 0.9.10
+
+- Browse: Steam can report total = 0 for queries that have results (seen with Web + excluded
+  tags); paging now continues while pages come back non-empty, and the count shows what's loaded.
+- Media: a cover file that doesn't load yet is retried for 20 s instead of being given up at once
+  (players can name the file before writing it); among playing players one with a cover wins
+  (Firefox's own MPRIS entry vs Plasma Browser Integration's).
+
+## 0.9.11
+
+- Steam Web API requests are fully percent-encoded: QUrlQuery left '+' and '/' in paging cursors,
+  Steam read '+' as a space, and every page after the first came back empty (tested against a
+  mock server: the cursor now arrives intact). Browse also keeps loading when a page doesn't fill
+  the view.
+
+## 0.9.12
+
+- (Mural) A wallpaper disabled after crashing says so when selected, with "Reset its options and
+  turn it back on" / "Turn it back on"; the library's right-click menu can turn it back on too.
+
+## 0.9.13
+
+- (Mural) Browse: several types, age ratings or resolutions picked mean "any of them" (sent to
+  Steam as excluding the other ones of that group); "match all" now concerns genres and features.
+
+## 0.9.14
+
+- mural-web: fetch() of the wallpaper's own files goes through XMLHttpRequest (custom schemes
+  only serve fetch from Qt 6.6, not reliably; some web wallpapers load their data, Spine
+  atlases and audio with fetch). The Qt < 6.6 file-access fallback is gone. The page script runs
+  in frames too. Page errors (first 40) go to Mural's log.
+- Web wallpapers get the mouse button going down and up (plugin PointHandler, passive), so long
+  presses and drags work; tested: pointerdown/pointermove with button/pointerup/click.
+
+## 0.9.15
+
+- mural-web memory: large allocations get their own mapping (glibc mmap_threshold 1 MB, trim
+  threshold 4 MB; GLIBC_TUNABLES passes the same to the page's processes) and freed memory is
+  trimmed 20 s after start and every minute. glibc otherwise keeps what Chromium's threads freed
+  in 64 MB pools (seen on a heavy 3D web wallpaper: 17 such blocks, ~740 MB, in the browser process).
+  Test page with sixteen 2048x2048 WebGL textures: 1047 -> 840 MB, same CPU.
+  MURAL_WEB_DEFAULT_MALLOC=1 turns it off.
+- "Render resolution" (Performance) now applies to web wallpapers too: the page keeps its full
+  layout (zoomFactor = scale, so innerWidth is unchanged and devicePixelRatio drops) but is drawn
+  into a smaller surface and scaled up. Clicks map correctly. Simple page at 3440x1440 (software
+  GL): 508 / 428 / 388 MB at 100 / 75 / 50 %.
+- mural-web runs without an input method (QT_IM_MODULE=none; MURAL_WEB_KEEP_IM=1 keeps it):
+  under a compositor with text-input, Qt's Wayland input method crashed mural-web as soon as a
+  click focused something, so the button never came back up.
+- Clicks the desktop let through only as a tap (TapHandler) now reach web pages as a click when
+  no press/release was sent for them; the first 12 button events are logged ("mouse: down at ...")
+  so muralctl diag shows whether clicks arrive.
+- mural-mem-breakdown.sh: includes the page's renderer process (it sits two levels below
+  mural-web) and names each helper process's type.
+
+## 0.9.16
+
+- Desktop mouse hook moved: it is now laid over the desktop's icon area (a sibling above the
+  MouseEventListener, z 100000) instead of inside the icon grid at z -1. Plasma's folder view
+  handles icons itself and takes every button press in its MouseEventListener, so the old hook
+  only ever got hover: no web wallpaper or scene saw a click (muralctl diag showed no
+  "mouse:" lines). The hook's handlers stay passive (the desktop still gets every press, tested
+  with qmltestrunner), and presses on icons are not passed on (GridView.indexAt).

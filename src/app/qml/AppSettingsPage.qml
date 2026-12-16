@@ -52,6 +52,15 @@ ScrollView {
             Button { text: "Save"; highlighted: true; onClicked: MuralConfig.steamApiKey = keyField.text.trim() }
             Button { text: "Get a key…"; icon.name: "internet-web-browser"; onClicked: WorkshopApi.openSteamApiKeyPage() }
         }
+        Label {
+            visible: MuralConfig.steamApiKey !== ""
+            opacity: 0.7
+            wrapMode: Text.WordWrap
+            Layout.fillWidth: true
+            text: MuralConfig.steamApiKeyInKeyring
+                  ? "🔒 Stored in your keyring (KDE Wallet), not in a file."
+                  : "Stored in Mural's settings file, readable only by your user. (Open KDE Wallet and save the key again to keep it there instead.)"
+        }
 
         FormSection {
             title: "Steam account (subscribe directly from Mural)"

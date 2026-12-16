@@ -44,6 +44,29 @@ ColumnLayout {
                       : "Click a wallpaper below, then press Apply."
                 opacity: 0.7; elide: Text.ElideRight; Layout.fillWidth: true
             }
+            // Mural: turned off after crashing; the usual cause is a setting typed into it
+            ColumnLayout {
+                readonly property bool broken: !!page.selectedInfo.id && MuralConfig.brokenWallpapers.indexOf(page.selectedInfo.id) >= 0
+                visible: broken
+                Layout.fillWidth: true
+                Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    color: "#da4453"
+                    text: "Turned off: it crashed 3 times in a row. If that started after you changed its options (Customize tab), reset them and turn it back on."
+                }
+                RowLayout {
+                    Button {
+                        text: "Reset its options and turn it back on"
+                        icon.name: "edit-undo"
+                        onClicked: { Mural.resetUserProperties(page.selectedInfo.id); MuralConfig.clearBroken(page.selectedInfo.id) }
+                    }
+                    Button {
+                        text: "Turn it back on"
+                        onClicked: MuralConfig.clearBroken(page.selectedInfo.id)
+                    }
+                }
+            }
             Label {
                 visible: !!(page.selectedInfo.valid && !page.selectedInfo.supported)
                 text: page.selectedInfo.note || "This wallpaper type can't run on Linux (application wallpapers need Windows)."

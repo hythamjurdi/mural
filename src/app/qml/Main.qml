@@ -21,7 +21,9 @@ ApplicationWindow {
     SteamSession {
         id: steam
         onResult: (id, action, ok, message) => {
-            if (ok) toast.show(action === "subscribe" ? "Subscribed — Steam is downloading it" : action === "unsubscribe" ? "Unsubscribed" : "Done")
+            if (ok) toast.show(action === "subscribe" ? (WorkshopApi.steamRunning() ? "Subscribed — Steam is downloading it"
+                                                                                    : "Subscribed — start Steam to download it")
+                               : action === "unsubscribe" ? "Unsubscribed" : "Done")
             else if (message === "signed-out") steam.openSignIn()
             else toast.show("Couldn't " + action + ": " + message)
         }

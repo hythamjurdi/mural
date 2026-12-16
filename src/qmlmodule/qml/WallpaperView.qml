@@ -133,9 +133,20 @@ Item {
         const p = view.mapFromItem(null, sceneX, sceneY)
         r.pointer(p.x / width, p.y / height)
     }
+    function pressAt(sceneX, sceneY, down) {
+        const r = host.renderer
+        if (!r || width <= 0 || height <= 0) return
+        const p = view.mapFromItem(null, sceneX, sceneY)
+        if (down) r.press(p.x / width, p.y / height)
+        else r.release(p.x / width, p.y / height)
+        view._lastButton = Date.now()
+    }
+    property double _lastButton: 0
     function clickAt(sceneX, sceneY) {
         const r = host.renderer
         if (!r || width <= 0 || height <= 0) return
+        // web pages already got this one as down + up, unless the desktop kept the press to itself
+        if (Date.now() - view._lastButton < 1500 && r.engine === "mural-web") return
         const p = view.mapFromItem(null, sceneX, sceneY)
         r.click(p.x / width, p.y / height)
     }

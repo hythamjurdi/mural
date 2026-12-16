@@ -28,7 +28,7 @@ qt_add_qml_module(muralplugin
     OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/qml/io/github/hythamjurdi/mural
     SOURCES
         steampaths.h steampaths.cpp
-        muralconfig.h muralconfig.cpp
+        muralconfig.h muralconfig.cpp secretstore.h secretstore.cpp
         projectinfo.h projectinfo.cpp
         library.h library.cpp
         memoryprobe.h memoryprobe.cpp

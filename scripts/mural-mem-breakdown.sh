@@ -10,8 +10,13 @@ file="$out/mem-breakdown-$(date +%Y%m%d-%H%M).txt"
 exec > >(tee "$file") 2>&1
 date
 echo "uptime: $(uptime -p)"
-for p in $(pgrep -x mural-scene) $(pgrep -x mpv) $(pgrep -x plasmashell); do
+tree() { echo "$1"; for c in $(pgrep -P "$1"); do tree "$c"; done; }   # a process and all below it
+web=""
+for w in $(pgrep -x mural-web); do web="$web $(tree $w)"; done
+for p in $(pgrep -x mural-scene) $(pgrep -x mpv) $web $(pgrep -x plasmashell); do
+    [ -r /proc/$p/cmdline ] || continue
     cmd=$(tr '\0' ' ' < /proc/$p/cmdline | cut -c1-160)
+    case "$cmd" in *QtWebEngineProcess*) cmd="QtWebEngineProcess $(tr '\0' ' ' < /proc/$p/cmdline | grep -oE -- '--(type|utility-sub-type)=[^ ]+' | tr '\n' ' ')";; esac
     echo
     echo "== pid $p: $cmd"
     echo "   running for: $(ps -o etime= -p $p | tr -d ' ')"

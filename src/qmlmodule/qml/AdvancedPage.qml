@@ -51,6 +51,11 @@ ColumnLayout {
         help: "Applies to every screen immediately: shows static previews only, never starts a renderer. Use it if something misbehaves."
         Switch { checked: MuralConfig.safeMode; onToggled: MuralConfig.safeMode = checked; text: checked ? "On" : "Off" }
     }
+    FormRow {
+        label: "Renderer lockdown"
+        help: "Scene and video wallpapers run locked down: they can read only the system, Wallpaper Engine's files and desktop settings, write only caches, and can't reach the internet, so a malicious wallpaper file couldn't get at your personal files. No effect on speed or memory. Turn off only if a scene wallpaper misses pictures or effects; applies to wallpapers started afterwards (Restart renderer)."
+        Switch { checked: MuralConfig.lockdown; onToggled: MuralConfig.lockdown = checked; text: checked ? "On" : "Off" }
+    }
 
     FormSection {
         title: "Disabled wallpapers"

@@ -118,6 +118,9 @@ public:
     // Mouse over empty desktop, in 0..1 of this screen (scenes, when sceneMouse is on)
     Q_INVOKABLE void pointer(double x, double y);
     Q_INVOKABLE void click(double x, double y);
+    // Mural: button down / up, for web wallpapers (long presses, drags)
+    Q_INVOKABLE void press(double x, double y);
+    Q_INVOKABLE void release(double x, double y);
     double sceneRenderScale() const { return m_sceneRenderScale; }
     void setSceneRenderScale(double v);
     int sceneTextureLimit() const { return m_sceneTextureLimit; }

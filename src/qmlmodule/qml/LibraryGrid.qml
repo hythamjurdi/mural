@@ -135,6 +135,12 @@ GridView {
             }
             MenuItem { text: "Reset customisation"; onTriggered: Mural.resetUserProperties(cell.wallpaperId) }
             MenuItem {
+                text: "Turn back on (was disabled after crashing)"
+                visible: cell.broken
+                height: visible ? implicitHeight : 0
+                onTriggered: MuralConfig.clearBroken(cell.wallpaperId)
+            }
+            MenuItem {
                 text: "Unsubscribe…"
                 visible: grid.allowUnsubscribe && /^[0-9]+$/.test(cell.workshopId) && cell.workshopId !== "0" && cell.path.indexOf("/workshop/content/") >= 0
                 height: visible ? implicitHeight : 0
