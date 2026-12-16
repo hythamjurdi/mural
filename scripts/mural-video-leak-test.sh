@@ -4,7 +4,7 @@
 # ways - Vulkan Video (what Mural uses on NVIDIA), NVDEC/CUDA, and CPU - and samples the process
 # memory as it goes. Read-only apart from the result file; takes about 5-10 minutes; the video
 # wallpaper can keep running (the GPU is shared, so it may stutter briefly).
-#   usage: mural-video-leak-test.sh [video file] [loops]
+#   usage: mural-video-leak-test.sh VIDEO-FILE [loops]
 here="$(cd "$(dirname "$0")/.." && pwd)"
 out="$here/.mural-diag"
 mkdir -p "$out"

@@ -4,7 +4,7 @@
 # Mural does, reopening the decoder every 5 loops, and also recreating the GPU device every 5
 # loops - to see which of them gives the growing memory back. No Mural involved; read-only apart
 # from the result file; about 10 minutes.
-#   usage: mural-video-leak-test2.sh [video file] [loops]
+#   usage: mural-video-leak-test2.sh VIDEO-FILE [loops]
 here="$(cd "$(dirname "$0")/.." && pwd)"
 out="$here/.mural-diag"
 mkdir -p "$out"

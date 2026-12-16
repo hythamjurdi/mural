@@ -1338,8 +1338,8 @@ std::vector<std::string> EnclosingConditions(const std::string& src, usize end) 
     }
     return out;
 }
-// Mural: WE's shader compiler shrugs off an #endif with no #if (an "Iris Movement
-// +" effect has one) and an #if left open at the end. glslang refuses both, the effect fails and
+// Mural: WE's shader compiler shrugs off an #endif with no #if (an "Iris Movement +"
+// effect seen in the wild has one) and an #if left open at the end. glslang refuses both, the effect fails and
 // the layer goes black, so drop the stray #endifs and close what's left open.
 std::string BalanceConditionals(const std::string& src) {
     std::string out;

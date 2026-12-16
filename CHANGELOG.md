@@ -16,8 +16,8 @@ User-facing changes. Technical notes on the scene and video renderer live in
 
 ### Improved
 - **Web wallpapers use much less memory.** Memory freed by the browser engine is now handed back
-  to the system instead of being kept around. A heavy 3D web wallpaper went from 2.1 GiB
-  to 1.3 GiB.
+  to the system instead of being kept around. A heavy 3D web wallpaper went from 2.1 GiB to
+  1.3 GiB of RAM.
 - **Render resolution applies to web wallpapers too** (Settings → Performance). Pages keep
   their normal layout but are drawn smaller and scaled up, which saves GPU time and video
   memory.

@@ -139,8 +139,7 @@ see `scripts/fetch-scene-deps.sh` (glslang, SPIRV-Reflect, miniaudio, nlohmann-j
   (file names matched without case, as on Windows). A later change restarts the scene.
 
 - A shader that defines its own `mul(matrix, vector)` is skipped, as Wallpaper Engine does
-  (a "Color grading & Tone mapping" effect made a scene much darker than on
-  Windows).
+  (a "Color grading & Tone mapping" effect made a scene much darker than on Windows).
 
 0.6.2:
 - **Particles**: the instance "rate" scales emission only (it slowed the whole simulation, so
