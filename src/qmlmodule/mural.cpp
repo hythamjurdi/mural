@@ -317,3 +317,39 @@ bool Mural::copyToClipboard(const QString &text) const
     return false;
 }
 
+
+QVariantMap Mural::installInfo() const
+{
+    QString id, like;
+    QFile os(QStringLiteral("/etc/os-release"));
+    if (os.open(QIODevice::ReadOnly)) {
+        for (const QByteArray &l : os.readAll().split('\n')) {
+            const QString line = QString::fromUtf8(l).trimmed();
+            auto val = [&](const QString &k) { return line.mid(k.size() + 1).remove(QLatin1Char('"')).toLower(); };
+            if (line.startsWith(QLatin1String("ID=")))
+                id = val(QStringLiteral("ID"));
+            else if (line.startsWith(QLatin1String("ID_LIKE=")))
+                like = val(QStringLiteral("ID_LIKE"));
+        }
+    }
+    auto anyDir = [](const QString &dir, const QString &pattern) {
+        return !QDir(dir).entryList({pattern}, QDir::Dirs | QDir::NoDotAndDotDot).isEmpty();
+    };
+    QString method = QStringLiteral("source"), how;
+    if (anyDir(QStringLiteral("/var/lib/pacman/local"), QStringLiteral("mural-git-*"))) {
+        method = QStringLiteral("aur");
+        how = tr("Update it like your other AUR packages (for example: yay -Syu).");
+    } else if (anyDir(QStringLiteral("/var/lib/pacman/local"), QStringLiteral("mural-[0-9]*"))) {
+        method = QStringLiteral("pacman");
+        how = tr("Download the new package from the release page and install it with sudo pacman -U, or rebuild it from the source folder with makepkg -si.");
+    } else if (QFileInfo::exists(QStringLiteral("/var/lib/dpkg/info/mural.list"))) {
+        method = QStringLiteral("deb");
+        how = tr("If you added Mural's repository, it arrives with your normal updates (Discover, or sudo apt update && sudo apt upgrade). Otherwise install the new .deb from the release page.");
+    } else if (QFileInfo::exists(QStringLiteral("/usr/share/licenses/mural")) && (id == QLatin1String("fedora") || like.contains(QLatin1String("fedora")) || like.contains(QLatin1String("rhel")))) {
+        method = QStringLiteral("rpm");
+        how = tr("If you added Mural's repository, it arrives with your normal updates (Discover, or sudo dnf upgrade --refresh). Otherwise install the new .rpm from the release page.");
+    } else {
+        how = tr("Pull the new version (git pull) and rebuild it the way you installed it.");
+    }
+    return {{QStringLiteral("method"), method}, {QStringLiteral("distro"), id}, {QStringLiteral("how"), how}};
+}

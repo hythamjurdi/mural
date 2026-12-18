@@ -18,6 +18,7 @@ ApplicationWindow {
 
     // Shared between pages
     MuralRemote { id: remote }
+    UpdateChecker { id: updates }
     SteamSession {
         id: steam
         onResult: (id, action, ok, message) => {
@@ -90,6 +91,15 @@ ApplicationWindow {
                     ToolSeparator {}
                 }
             }
+            ToolButton {
+                visible: updates.available
+                text: "Update available: " + updates.latest
+                icon.name: "system-software-update"
+                icon.color: "#3daee9"
+                font.bold: true
+                ToolTip.visible: hovered; ToolTip.text: "Mural " + updates.latest + " is out (you have " + updates.current + "). Click for what's new and how to update."
+                onClicked: updateDialog.open()
+            }
             Label {
                 visible: !remote.available
                 text: "Mural isn't set as your wallpaper yet"
@@ -107,7 +117,7 @@ ApplicationWindow {
             contentWidth: availableWidth
             MemoryMonitor { width: parent.width - 32; x: 16; y: 16; active: app.pageIndex === 2 && app.visible }
         }
-        AppSettingsPage { library: library; remote: remote; steam: steam }
+        AppSettingsPage { library: library; remote: remote; steam: steam; updates: updates }
     }
 
     // "Your subscription finished downloading"
@@ -156,6 +166,9 @@ ApplicationWindow {
     }
 
     Dialog {
+        // inside the window, not a popup window of its own: KWin's "Morphing popups" effect cross-fades
+        // popup windows when their content changes size, which left this panel blurry and doubled
+        Component.onCompleted: if (typeof Popup.Item !== "undefined") popupType = Popup.Item
         id: noPlasmaDialog
         title: "Set Mural as your wallpaper first"
         anchors.centerIn: parent
@@ -165,6 +178,44 @@ ApplicationWindow {
             width: 460
             wrapMode: Text.WordWrap
             text: "Right-click the desktop → Desktop and Wallpaper… → Wallpaper type → “Mural (Wallpaper Engine)”, then Apply. After that you can apply wallpapers from here to any screen.\n\nBefore switching, back up your desktop config (mural-rescue --backup does it for you)."
+        }
+    }
+
+    Dialog {
+        // inside the window, not a popup window of its own: KWin's "Morphing popups" effect cross-fades
+        // popup windows when their content changes size, which left this panel blurry and doubled
+        Component.onCompleted: if (typeof Popup.Item !== "undefined") popupType = Popup.Item
+        id: updateDialog
+        title: "Mural " + updates.latest + " is available"
+        modal: true
+        anchors.centerIn: parent
+        width: Math.min(app.width - 80, 720)
+        height: Math.min(app.height - 80, 620)
+        standardButtons: Dialog.Close
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 10
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                text: "You have " + updates.current + ". Mural doesn't update itself: update it the way you installed it.\n\n" + updates.install.how
+            }
+            ScrollView {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                Label {
+                    width: updateDialog.availableWidth - 16
+                    wrapMode: Text.WordWrap
+                    textFormat: Text.MarkdownText
+                    text: updates.latestNotes || "See the release page for what's new."
+                    onLinkActivated: (link) => Mural.openUrl(link)
+                }
+            }
+            RowLayout {
+                Button { text: "Open the release page"; icon.name: "internet-services"; onClicked: Mural.openUrl(updates.latestUrl) }
+                Button { text: "Skip this version"; onClicked: { updates.skip(); updateDialog.close() } }
+            }
         }
     }
 }

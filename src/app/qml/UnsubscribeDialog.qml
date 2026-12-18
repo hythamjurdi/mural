@@ -5,6 +5,9 @@ import io.github.hythamjurdi.mural
 
 // Confirms an unsubscribe: Steam deletes the wallpaper's files afterwards.
 Dialog {
+    // inside the window, not a popup window of its own: KWin's "Morphing popups" effect cross-fades
+    // popup windows when their content changes size, which left this panel blurry and doubled
+    Component.onCompleted: if (typeof Popup.Item !== "undefined") popupType = Popup.Item
     id: dlg
     property var steam
     property MuralRemote remote

@@ -9,6 +9,7 @@ ScrollView {
     property Library library
     property MuralRemote remote
     property var steam
+    property var updates
     contentWidth: availableWidth
     readonly property var env: Mural.environment()
     // Only rebuild the monitor rows when the set of screens changes, never on every status refresh
@@ -132,6 +133,30 @@ ScrollView {
             Label { text: page.env.mpv || "mpv not installed"; color: page.env.mpv ? palette.text : "#da4453" }
             Label { text: "Web helper"; opacity: 0.7 }
             Label { text: page.env.webHelper || "not found"; color: page.env.webHelper ? palette.text : "#da4453" }
+        }
+
+        FormSection { title: "Updates"; description: "Mural asks GitHub for its newest version at most every 12 hours while this window is open, and shows “Update available” at the top when there is one. Nothing about you or your PC is sent, and nothing is downloaded: you update the way you installed Mural." }
+        Switch {
+            visible: !!page.updates
+            text: "Check for new versions"
+            checked: page.updates ? page.updates.enabled : false
+            onToggled: page.updates.setEnabled(checked)
+        }
+        RowLayout {
+            visible: !!page.updates && page.updates.enabled
+            spacing: 12
+            Button {
+                text: page.updates && page.updates.checking ? "Checking…" : "Check now"
+                enabled: page.updates && !page.updates.checking
+                onClicked: page.updates.check(true)
+            }
+            Label {
+                opacity: 0.8
+                text: !page.updates ? "" : page.updates.error ? page.updates.error
+                    : page.updates.available ? "Mural " + page.updates.latest + " is available"
+                    : page.updates.latest ? "You have the newest version (" + page.updates.current + ")"
+                    : page.updates.store.lastCheck > 0 ? "No releases published yet" : ""
+            }
         }
 
         FormSection { title: "Safety" }

@@ -362,3 +362,16 @@ Known gaps:
   only ever got hover: no web wallpaper or scene saw a click (muralctl diag showed no
   "mouse:" lines). The hook's handlers stay passive (the desktop still gets every press, tested
   with qmltestrunner), and presses on icons are not passed on (GridView.indexAt).
+
+## 0.9.17
+
+- (Mural app) Update check: GET api.github.com/repos/hythamjurdi/mural/releases/latest from the
+  app's QML (UpdateChecker.qml), at most every 12 h while the app runs, stored in
+  ~/.config/mural/app.conf [updates]. Header button + dialog with the release notes and a hint
+  from Mural.installInfo() (pacman/AUR package, dpkg, rpm on Fedora-likes, else source).
+  "Skip this version" and Settings → Updates (on/off, Check now). plasmashell never goes online.
+
+- (Mural app) Drawer, Dialogs and the tag Popup set popupType = Popup.Item when the Qt version has
+  it (6.8+): as top-level popup windows, KWin's Morphing popups effect cross-faded the details
+  drawer whenever its content changed size (e.g. the "Steam isn't running" row after Subscribe),
+  leaving it blurred and doubled.

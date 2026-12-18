@@ -1,127 +1,72 @@
 # Changelog
 
-User-facing changes. Technical notes on the scene and video renderer live in
-[`third_party/scene-renderer/MURAL-CHANGES.md`](third_party/scene-renderer/MURAL-CHANGES.md).
+User-facing changes, one section per public release. Technical notes on the scene and video
+renderer live in [`third_party/scene-renderer/MURAL-CHANGES.md`](third_party/scene-renderer/MURAL-CHANGES.md).
+
+## 0.9.17
+
+### New
+- **Update notice.** The Mural app checks GitHub for a newer release (at most every 12 hours,
+  only while the app is open) and shows "Update available" at the top. Click it for what's new
+  and how to update for the way you installed Mural (pacman package, AUR, deb/rpm repository or
+  source). Mural never downloads or installs anything itself. Turn it off, or check by hand,
+  under Settings → Updates. Nothing about you or your PC is sent.
+
+### Improved
+- The Subscribe button in Workshop details is easier to read: blue to subscribe, green once
+  you're subscribed and Steam is downloading, amber while it waits for Steam to start.
+
+### Fixed
+- The Workshop details panel in Browse could turn blurry and doubled after subscribing. Panels
+  and dialogs are now drawn inside the Mural window instead of as separate popup windows, which
+  Plasma's "Morphing popups" effect blurred whenever their content changed size.
 
 ## 0.9.16
 
-### Fixed
-- **Clicking now works on wallpapers.** With "Scenes and web wallpapers react to the mouse" on,
-  web wallpapers and scenes used to see the mouse move but never a click, because Plasma's
-  desktop keeps button presses for its icons. Clicks, long presses and drags on empty desktop
-  now reach the wallpaper. The desktop still gets every click, and clicks on icons stay with
-  the icons.
-
-## 0.9.15
-
-### Improved
-- **Web wallpapers use much less memory.** Memory freed by the browser engine is now handed back
-  to the system instead of being kept around. A heavy 3D web wallpaper went from 2.1 GiB to
-  1.3 GiB of RAM.
-- **Render resolution applies to web wallpapers too** (Settings → Performance). Pages keep
-  their normal layout but are drawn smaller and scaled up, which saves GPU time and video
-  memory.
-
-### Fixed
-- Under some Wayland setups, clicking in a web wallpaper could crash it.
-- `scripts/mural-mem-breakdown.sh` now includes the web page's own process.
-
-## 0.9.14
-
-### Fixed
-- Web wallpapers that load their data with `fetch()` work again.
-- A wallpaper turned off after crashing can be turned back on and plays again.
-- Web wallpapers get the mouse button going down and up separately, so long presses and drags
-  work.
-
-## 0.9.13
-
-### Improved
-- **Browse filters combine sensibly.** Picking several types, age ratings or resolutions now
-  means "any of these" (Everyone + Mature shows both). "Match all" applies to genres and
-  features only.
-
-## 0.9.12
-
-### Improved
-- A wallpaper turned off after crashing says so when you select it. It offers "Reset its options
-  and turn it back on" or "Turn it back on", and the library's right-click menu can turn it
-  back on too.
-
-## 0.9.11
-
-### Fixed
-- **Browse showed only the first page of results** (about 30) for some searches. Every page now
-  loads.
-
-## 0.9.10
-
-### Fixed
-- Browse kept stopping early on searches where Steam reported zero total results.
-- Media covers (album art) that weren't ready yet are retried instead of being dropped. The
-  YouTube thumbnail from Firefox now shows.
-
-## 0.9.9
-
 ### New
+- **Wallpapers react to the mouse.** With "Scenes and web wallpapers react to the mouse" on,
+  moving, clicking, long presses and drags on empty desktop reach the wallpaper. The desktop
+  still gets every click, and clicks on icons stay with the icons.
 - **Media integration for web wallpapers.** Pages that show what's playing (title, artist,
   album art, playback state, progress) get it from your desktop's media players, as in
   Wallpaper Engine.
-- Web wallpapers react to the mouse when the option is on.
+- **"Live stats"** entry in the desktop right-click menu, opening the live memory monitor.
 - Subscribing in Workshop details while Steam isn't running tells you so, with a "Start Steam"
-  button. Before, nothing seemed to happen.
-- Browse: "Show all time" button when "Most popular" has few results.
-
-### Fixed
-- Web wallpapers' default settings from their project files weren't applied (0.9.7 regression).
-- Album art for scenes works with the renderer lockdown on.
-
-## 0.9.8
-
-### Security
-- **Steam Web API key stored in your keyring** (KDE Wallet, GNOME Keyring, ...) instead of
-  plain text in `mural.conf`. It moves there automatically the first time it's used.
-- **Scene renderer lockdown.** The scene renderer is sandboxed with Landlock before it reads a
-  wallpaper. It can read only what it needs and can't reach your personal files or the network.
-  You can turn it off under Settings → Advanced → Renderer lockdown.
-
-## 0.9.7
-
-### Security
-- **Web wallpapers can no longer read your files.** Pages are served from their own folder
-  instead of with access to everything on disk. Note: each wallpaper now has its own storage,
-  so settings a page saved itself reset once.
-
-## 0.9.6
-
-### Security
-- The Steam Web API key no longer appears in error messages or logs. Mural's config folder and
-  file are readable by you only.
-
-## 0.9.5
-
-### New
-- **"Live stats" entry** in the desktop right-click menu, opening the live memory monitor.
-
-## 0.9.3 – 0.9.4
-
-### Fixed
-- **Video wallpapers no longer slowly grow in memory on NVIDIA.** Video is decoded on a small
-  separate GPU device that is renewed every 30 minutes. This works around memory that NVIDIA's
-  video decoder keeps per device. A video wallpaper now stays around 140 MB after hours instead
-  of creeping upward.
-
-## 0.9.2
+  button.
+- AMD and Intel GPU support; packaging for Fedora, Debian and CachyOS; CI builds.
 
 ### Improved
+- **Web wallpapers use much less memory.** Memory freed by the browser engine is handed back to
+  the system. A heavy 3D web wallpaper went from 2.1 GiB to 1.3 GiB of RAM.
+- **Render resolution applies to web wallpapers too** (Settings → Performance), saving GPU time
+  and video memory.
+- **Browse filters combine sensibly.** Several types, age ratings or resolutions mean "any of
+  these" (Everyone + Mature shows both). "Match all" applies to genres and features only.
+- Browse can hide presets and applications, and has a "Show all time" button when "Most popular"
+  has few results. My Wallpapers can filter by resolution and hide Wallpaper Engine's built-in
+  wallpapers.
+- A wallpaper turned off after crashing says so when you select it, with "Reset its options and
+  turn it back on" or "Turn it back on" (also in the library's right-click menu).
 - Videos too large for the GPU's decoder (e.g. 5K H.264) play with software decoding inside
   Mural instead of falling back to mpv (about half the memory).
 - Presets whose base wallpaper was removed from Steam play their own video or picture.
-- Browse can hide presets and applications. My Wallpapers can filter by resolution and hide
-  Wallpaper Engine's built-in wallpapers.
 - Applying a wallpaper by hand resumes it if it was paused or stopped.
 
-## 0.9.0
+### Fixed
+- **Video wallpapers no longer slowly grow in memory on NVIDIA.** Video is decoded on a small
+  separate GPU device that is renewed every 30 minutes; a video wallpaper stays around 140 MB
+  after hours.
+- **Browse showed only the first page of results** (about 30) for some searches, or stopped
+  early when Steam reported zero total results. Every page now loads.
+- Media covers (album art) that weren't ready yet are retried instead of being dropped.
 
-### New
-- AMD and Intel GPU support; packaging for Fedora, Debian and CachyOS; CI builds.
+### Security
+- **Steam Web API key stored in your keyring** (KDE Wallet, GNOME Keyring, ...) instead of plain
+  text in `mural.conf`; it moves there automatically. It no longer appears in error messages or
+  logs, and Mural's config folder is readable by you only.
+- **Web wallpapers can no longer read your files.** Pages are served from their own folder
+  instead of with access to everything on disk. Each wallpaper now has its own storage, so
+  settings a page saved itself reset once.
+- **Scene renderer lockdown.** The scene renderer is sandboxed with Landlock before it reads a
+  wallpaper: it can read only what it needs and can't reach your personal files or the network.
+  Settings → Advanced → Renderer lockdown turns it off.

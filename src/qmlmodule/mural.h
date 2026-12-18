@@ -35,6 +35,9 @@ public:
 
     // Environment checks for the UI
     Q_INVOKABLE QVariantMap environment() const;
+    // How this copy of Mural was installed, for the "update available" hint:
+    // {method: "pacman"|"aur"|"deb"|"rpm"|"source", distro: os-release ID, how: what to do}
+    Q_INVOKABLE QVariantMap installInfo() const;
     Q_INVOKABLE bool hasExecutable(const QString &name) const;
 
     Q_INVOKABLE QString snapshotPath(const QString &screenName) const;

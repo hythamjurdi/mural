@@ -5,6 +5,9 @@ import io.github.hythamjurdi.mural
 
 // Slide-in panel with everything about one Workshop item.
 Drawer {
+    // inside the window, not a popup window of its own: KWin's "Morphing popups" effect cross-fades
+    // popup windows when their content changes size, which left this panel blurry and doubled
+    Component.onCompleted: if (typeof Popup.Item !== "undefined") popupType = Popup.Item
     id: drawer
     edge: Qt.RightEdge
     property MuralRemote remote
@@ -88,9 +91,28 @@ Drawer {
                 Button {
                     id: subBtn
                     visible: !drawer.localPath
-                    highlighted: true
-                    icon.name: "download"
                     enabled: !drawer.working && !drawer.subscribedRemotely
+                    // own colours so it stays readable in every state (the style greys out a
+                    // disabled button): blue to subscribe, green once subscribed and Steam is
+                    // downloading, amber while it waits for Steam to start
+                    readonly property color tone: drawer.subscribedRemotely ? (drawer.steamUp ? "#2e9d5b" : "#c7841c") : "#2b7fd6"
+                    readonly property string mark: drawer.subscribedRemotely ? "✓" : drawer.working ? "…" : "⬇"
+                    leftPadding: 16; rightPadding: 16; topPadding: 8; bottomPadding: 8
+                    background: Rectangle {
+                        implicitHeight: 36
+                        radius: 6
+                        color: subBtn.down ? Qt.darker(subBtn.tone, 1.2)
+                             : (subBtn.hovered && subBtn.enabled) ? Qt.lighter(subBtn.tone, 1.12) : subBtn.tone
+                        opacity: drawer.working ? 0.75 : 1
+                        Behavior on color { ColorAnimation { duration: 150 } }
+                    }
+                    contentItem: Label {
+                        text: subBtn.mark + "  " + subBtn.text
+                        color: "white"
+                        font.bold: true
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
                     text: drawer.subscribedRemotely ? (drawer.steamUp ? "Subscribed — Steam is downloading…" : "Subscribed — waiting for Steam")
                           : drawer.working ? "Subscribing…"
                           : drawer.steam && drawer.steam.signedIn ? "Subscribe" : "Sign in to Steam and subscribe"

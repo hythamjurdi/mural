@@ -57,6 +57,9 @@ ColumnLayout {
             text: bar.library.tagFilter.length ? "Tags (" + bar.library.tagFilter.length + ")" : "Tags…"
             onClicked: tagPopup.open()
             Popup {
+                // inside the window, not a popup window of its own: KWin's "Morphing popups" effect cross-fades
+                // popup windows when their content changes size, which left this panel blurry and doubled
+                Component.onCompleted: if (typeof Popup.Item !== "undefined") popupType = Popup.Item
                 id: tagPopup
                 y: parent.height
                 width: 320; height: 360
