@@ -5,7 +5,20 @@ renderer live in [`third_party/scene-renderer/MURAL-CHANGES.md`](third_party/sce
 
 ## Next release
 
+### New
+- **Anchor for Fill scaling** (Display & audio → Anchor): choose which part stays on screen when
+  Fill crops a wallpaper: Center, Top, Bottom, Left or Right. Top keeps a clock at the top of a
+  16:9 scene visible on an ultrawide screen and crops the bottom instead. Works for scenes and
+  videos.
+- **Right-click a wallpaper to subscribe or unsubscribe.** In Browse (plus details, Steam and
+  browser links, copy ID), in the app's My wallpapers, and in the desktop's wallpaper settings,
+  which hands the unsubscribe to the Mural app to confirm.
+
 ### Fixed
+- Changing Scaling (Display & audio) now takes effect as soon as you click Apply, instead of
+  only after switching to another wallpaper and back.
+- In scenes shown across several screens (or with an anchor), layers that blend with what's
+  behind them could be drawn shifted, leaving a visible band.
 - **Wallpapers stayed on their still picture on AMD and Intel GPUs** with Mesa 25.2 or newer.
   Since that version Mesa only learns which GPU to use from "dma-buf feedback", which the
   wallpaper compositor inside Plasma (built on Qt's) didn't offer, so wallpaper processes fell

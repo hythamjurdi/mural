@@ -342,7 +342,39 @@ Item {
                         id: ma
                         anchors.fill: parent
                         hoverEnabled: true
-                        onClicked: details.openFor(query.get(tile.index))
+                        acceptedButtons: Qt.LeftButton | Qt.RightButton
+                        onClicked: (e) => {
+                            if (e.button === Qt.RightButton) tileMenu.popup()
+                            else details.openFor(query.get(tile.index))
+                        }
+                    }
+                    readonly property string localPath: WorkshopApi.installedPath(tile.itemId) || (page.library ? page.library.pathForId(tile.itemId) : "")
+                    readonly property bool subscribed: tile.installed || !!(page.steam && page.steam.subscribedIds[tile.itemId])
+                    Menu {
+                        id: tileMenu
+                        MenuItem { text: "Show details"; onTriggered: details.openFor(query.get(tile.index)) }
+                        MenuItem {
+                            text: page.steam && page.steam.signedIn ? "Subscribe" : "Sign in to Steam and subscribe"
+                            visible: !tile.subscribed
+                            height: visible ? implicitHeight : 0
+                            enabled: !(page.steam && page.steam.busy)
+                            onTriggered: {
+                                if (!page.steam) return
+                                if (page.steam.signedIn) page.steam.subscribe(tile.itemId)
+                                else page.steam.openSignIn()
+                            }
+                        }
+                        MenuItem {
+                            text: "Unsubscribe…"
+                            visible: tile.subscribed
+                            height: visible ? implicitHeight : 0
+                            enabled: !(page.steam && page.steam.busy)
+                            onTriggered: browseUnsub.ask(tile.itemId, tile.title, tile.localPath)
+                        }
+                        MenuSeparator {}
+                        MenuItem { text: "Open in the Steam client"; onTriggered: WorkshopApi.openInSteam(tile.itemId) }
+                        MenuItem { text: "Open in browser"; onTriggered: WorkshopApi.openInBrowser(tile.itemId) }
+                        MenuItem { text: "Copy Workshop ID"; onTriggered: Mural.copyToClipboard(tile.itemId) }
                     }
                 }
             }
@@ -351,6 +383,8 @@ Item {
 
     // test hook: `mural --page test-details` opens the first result's details
     Timer { running: typeof startPage !== "undefined" && startPage === "test-details"; interval: 2500; onTriggered: details.openFor(query.get(0)) }
+
+    UnsubscribeDialog { id: browseUnsub; steam: page.steam; remote: page.remote }
 
     // ---------- details panel ----------
     WorkshopDetails {

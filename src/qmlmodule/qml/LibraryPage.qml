@@ -98,6 +98,10 @@ ColumnLayout {
         onPicked: (path) => page.cfgRoot.cfg_WallpaperPath = path
         onActivated: (path) => page.cfgRoot.cfg_WallpaperPath = path
         onAddToPlaylist: (path) => page.addToPlaylist(path)
+        // Plasma has no Steam sign-in (no browser engine in plasmashell): the Mural app opens on
+        // My wallpapers and asks to confirm there
+        allowUnsubscribe: true
+        onUnsubscribe: (workshopId, title, path) => Mural.launchApp("unsubscribe:" + workshopId)
     }
 
     FileDialog {

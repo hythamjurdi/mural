@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "VulkanRender.hpp"
 
 #include "Utils/Logging.h"
@@ -802,6 +803,12 @@ void wallpaper::vulkan::SetSpan(double x, double y, double w, double h, double c
     g_span = { x, y, w, h, cw, ch };
 }
 
+// Mural: where a cropped scene is anchored (0 = left/top, 0.5 = centre, 1 = right/bottom)
+std::array<double, 2> g_align { 0.5, 0.5 };
+void wallpaper::vulkan::SetAlign(double x, double y) {
+    g_align = { std::clamp(x, 0.0, 1.0), std::clamp(y, 0.0, 1.0) };
+}
+
 void VulkanRender::Impl::UpdateCameraFillMode(wallpaper::Scene&   scene,
                                               wallpaper::FillMode fillmode) {
     using namespace wallpaper;
@@ -819,6 +826,19 @@ void VulkanRender::Impl::UpdateCameraFillMode(wallpaper::Scene&   scene,
                            1 - g_span[1] / g_span[5] * 2 };
         width          = (u32)std::lround(g_span[4] * k);
         height         = (u32)std::lround(g_span[5] * k);
+    } else if (fillmode == FillMode::ASPECTCROP
+               && (std::abs(g_align[0] - 0.5) > 1e-6 || std::abs(g_align[1] - 0.5) > 1e-6)
+               && scene.ortho[0] > 0 && scene.ortho[1] > 0) {
+        // Mural: cropping off-centre. The whole scene becomes a canvas that covers the screen,
+        // and the screen shows the part of it given by the anchor (same mechanism as spanning).
+        const double sa = (double)scene.ortho[0] / scene.ortho[1];
+        const double fw = width, fh = height;
+        double cw = fw, ch = fh, ox = 0, oy = 0;
+        if (fw / fh > sa) { ch = fw / sa; oy = (ch - fh) * g_align[1]; }
+        else              { cw = fh * sa; ox = (cw - fw) * g_align[0]; }
+        sub    = { ox / cw * 2 - 1, 1 - (oy + fh) / ch * 2, (ox + fw) / cw * 2 - 1, 1 - oy / ch * 2 };
+        width  = (u32)std::lround(cw);
+        height = (u32)std::lround(ch);
     }
     // Ortho size includes scene zoom. Perspective aspect and FOV stay on the
     // pre-zoom fill height (perspective_height).

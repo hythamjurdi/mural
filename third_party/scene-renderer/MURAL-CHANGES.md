@@ -375,3 +375,13 @@ Known gaps:
   it (6.8+): as top-level popup windows, KWin's Morphing popups effect cross-faded the details
   drawer whenever its content changed size (e.g. the "Steam isn't running" row after Subscribe),
   leaving it blurred and doubled.
+
+## Unreleased
+
+- Crop anchor: SetAlign(x, y) (mural-scene --align x,y). With ASPECTCROP and a non-centred anchor,
+  UpdateCameraFillMode treats the whole scene as a canvas covering the screen and shows the
+  anchored part of it through the camera sub-rect (the span mechanism).
+- SceneCamera::Clone copies the sub-rect, so compose-layer cameras linked to "global" follow a
+  span or anchor; before, they kept the full view and their layers were drawn shifted.
+- Renderer: Scaling and Anchor have setters that restart a running scene/video/mpv renderer
+  (they are fixed at start); mpv gets --video-align-x/y for the anchor.

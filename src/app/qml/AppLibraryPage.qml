@@ -16,6 +16,27 @@ Item {
     UnsubscribeDialog { id: unsubDialog; steam: page.steam; remote: page.remote }
     // test hook: `mural --page test-unsub`
     Timer { running: typeof startPage !== "undefined" && startPage === "test-unsub"; interval: 1500; onTriggered: unsubDialog.ask("123", "Mercy & Pharah test", "/tmp/x") }
+    // `mural --page unsubscribe:<id>` (from Plasma's wallpaper settings): ask once the library knows it
+    Timer {
+        id: unsubFromPlasma
+        readonly property string wid: typeof startPage !== "undefined" && String(startPage).startsWith("unsubscribe:") ? String(startPage).slice(12) : ""
+        property int tries: 0
+        running: wid !== ""
+        interval: 300; repeat: true
+        onTriggered: {
+            if (page.library && page.library.hasId(wid)) {
+                running = false
+                const path = page.library.pathForId(wid)
+                const row = page.library.indexOfPath(path)
+                const it = row >= 0 ? page.library.get(row) : ({})
+                page.selected = path
+                unsubDialog.ask(wid, it.title || wid, path)
+            } else if (++tries > 40) {
+                running = false
+                unsubDialog.ask(wid, wid, "")
+            }
+        }
+    }
     property string selected: ""
     readonly property var info: selected ? Mural.readProject(selected) : ({})
 

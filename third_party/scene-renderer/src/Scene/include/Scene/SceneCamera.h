@@ -90,6 +90,7 @@ public:
         m_nearClip    = cam.m_nearClip;
         m_farClip     = cam.m_farClip;
         m_perspective = cam.m_perspective;
+        m_sub         = cam.m_sub; // Mural: compose layers follow a span / crop-anchor sub-rect too
     }
 
 private:

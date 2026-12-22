@@ -363,6 +363,9 @@ Item {
             id: still
             anchors.fill: parent
             fillMode: view.c("Scaling", 0) === 1 ? Image.PreserveAspectFit : view.c("Scaling", 0) === 2 ? Image.Stretch : Image.PreserveAspectCrop
+            // crop anchor (0 centre, 1 top, 2 bottom, 3 left, 4 right), as the renderer does it
+            verticalAlignment: view.c("ScalingAnchor", 0) === 1 ? Image.AlignTop : view.c("ScalingAnchor", 0) === 2 ? Image.AlignBottom : Image.AlignVCenter
+            horizontalAlignment: view.c("ScalingAnchor", 0) === 3 ? Image.AlignLeft : view.c("ScalingAnchor", 0) === 4 ? Image.AlignRight : Image.AlignHCenter
             asynchronous: true
             cache: false
             smooth: true
@@ -422,6 +425,7 @@ Item {
             engineAutoMute: view.c("AutoMuteOtherAudio", true)
             speed: view.c("Speed", 1.0)
             scaling: view.c("Scaling", 0)
+            anchor: view.c("ScalingAnchor", 0)
             hwdec: view.c("Hwdec", "auto-safe")
             videoOutput: view.c("VideoOutput", 0)
             webMemoryMode: view.c("WebMemoryMode", 1)

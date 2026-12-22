@@ -15,6 +15,7 @@ ColumnLayout {
     property bool cfg_PlaylistPauseWhenHidden
     property int cfg_Fps
     property int cfg_Scaling
+    property int cfg_ScalingAnchor
     property real cfg_Speed
     property bool cfg_AudioEnabled
     property int cfg_Volume

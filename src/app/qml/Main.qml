@@ -14,7 +14,7 @@ ApplicationWindow {
     visible: true
 
     readonly property var pages: ["browse", "library", "monitor", "settings"]
-    property int pageIndex: startPage === "test-unsub" ? 1 : Math.max(0, pages.indexOf(startPage))
+    property int pageIndex: startPage === "test-unsub" || String(startPage).startsWith("unsubscribe:") ? 1 : Math.max(0, pages.indexOf(startPage))
 
     // Shared between pages
     MuralRemote { id: remote }

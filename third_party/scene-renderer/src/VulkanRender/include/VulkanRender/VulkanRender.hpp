@@ -74,5 +74,6 @@ private:
 };
 // Mural: show this monitor's part (x y w h) of a picture spanning the canvas (cw ch)
 void SetSpan(double x, double y, double w, double h, double cw, double ch);
+void SetAlign(double x, double y); // Mural: crop anchor
 } // namespace vulkan
 } // namespace wallpaper

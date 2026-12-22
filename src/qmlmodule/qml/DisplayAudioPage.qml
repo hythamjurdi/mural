@@ -79,6 +79,17 @@ ColumnLayout {
         }
     }
     FormRow {
+        label: "Anchor"
+        help: "Which part stays on screen when Fill crops the wallpaper. Top keeps the top edge (a clock at the top stays visible) and crops the bottom instead. Top and Bottom apply when the wallpaper is taller than the screen, Left and Right when it's wider."
+        enabled: page.cfgRoot.cfg_Scaling === 0
+        ComboBox {
+            implicitContentWidthPolicy: ComboBox.WidestTextWhenCompleted
+            model: ["Center", "Top", "Bottom", "Left", "Right"]
+            currentIndex: page.cfgRoot.cfg_ScalingAnchor
+            onActivated: (i) => page.cfgRoot.cfg_ScalingAnchor = i
+        }
+    }
+    FormRow {
         label: "Playback speed (video)"
         Slider { from: 0.25; to: 2.0; stepSize: 0.05; value: page.cfgRoot.cfg_Speed; onMoved: page.cfgRoot.cfg_Speed = Math.round(value * 100) / 100; Layout.fillWidth: true }
         Label { text: Number(page.cfgRoot.cfg_Speed).toFixed(2) + "×"; Layout.minimumWidth: 50 }

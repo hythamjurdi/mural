@@ -21,6 +21,7 @@ Item {
     property bool engineAutoMute: true
     property real speed: 1.0
     property int scaling: 0
+    property int anchor: 0      // crop anchor when scaling is Fill: 0 centre, 1 top, 2 bottom, 3 left, 4 right
     property string hwdec: "auto-safe"
     property int videoOutput: 0
     property int webMemoryMode: 1
@@ -264,6 +265,7 @@ Item {
             autoMuteByEngine: host.engineAutoMute
             speed: host.speed
             scaling: host.scaling
+            anchor: host.anchor
             hwdec: host.hwdec
             videoOutput: host.videoOutput
             webMemoryMode: host.webMemoryMode

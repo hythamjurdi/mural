@@ -534,6 +534,8 @@ bool Renderer::buildCommand(QString &program, QStringList &args, QProcessEnviron
              << "--speed" << QString::number(m_speed) << "--muted" << "--no-media";
         if (spanValid())
             args << "--span" << spanArg();
+        else if (m_scaling == 0 && m_anchor != 0)
+            args << "--align" << alignArg();
         if (lowVramActive())
             args << "--low-vram";
         if (!MuralConfig::instance()->lockdown())
@@ -586,7 +588,14 @@ bool Renderer::buildCommand(QString &program, QStringList &args, QProcessEnviron
         switch (m_scaling) {
         case 1: args << "--panscan=0"; break;
         case 2: args << "--keepaspect=no"; break;
-        default: args << "--panscan=1.0"; break;
+        default:
+            args << "--panscan=1.0";
+            if (m_anchor != 0) { // mpv: -1 left/top .. 1 right/bottom
+                const int ax = m_anchor == 3 ? -1 : m_anchor == 4 ? 1 : 0;
+                const int ay = m_anchor == 1 ? -1 : m_anchor == 2 ? 1 : 0;
+                args << QStringLiteral("--video-align-x=%1").arg(ax) << QStringLiteral("--video-align-y=%1").arg(ay);
+            }
+            break;
         }
         if (!m_audioEnabled)
             args << "--aid=no" << "--audio=no"; // no audio decoding or audio stream at all
@@ -614,6 +623,8 @@ bool Renderer::buildCommand(QString &program, QStringList &args, QProcessEnviron
                 args << "--muted";
             if (m_sceneRenderScale < 0.999)
                 args << "--render-scale" << QString::number(m_sceneRenderScale);
+            if (!spanValid() && m_scaling == 0 && m_anchor != 0)
+                args << "--align" << alignArg();
             if (m_sceneMouse)
                 args << "--mouse";
             if (spanValid())
@@ -963,6 +974,35 @@ void Renderer::appendLog(const QByteArray &data)
     while (m_log.size() > 120)
         m_log.removeFirst();
     Q_EMIT logChanged();
+}
+
+// Scaling and anchor are fixed when a renderer starts: restart it so a change shows right away
+void Renderer::setScaling(int v)
+{
+    if (v == m_scaling)
+        return;
+    m_scaling = v;
+    Q_EMIT settingsChanged();
+    if (m_process && m_engine != QLatin1String("mural-web")) // web pages always fill the screen
+        restart();
+}
+
+void Renderer::setAnchor(int v)
+{
+    v = qBound(0, v, 4);
+    if (v == m_anchor)
+        return;
+    m_anchor = v;
+    Q_EMIT settingsChanged();
+    if (m_process && m_scaling == 0 && m_engine != QLatin1String("mural-web")) // only matters when cropping
+        restart();
+}
+
+QString Renderer::alignArg() const
+{
+    const double x = m_anchor == 3 ? 0.0 : m_anchor == 4 ? 1.0 : 0.5;
+    const double y = m_anchor == 1 ? 0.0 : m_anchor == 2 ? 1.0 : 0.5;
+    return QString::number(x) + QLatin1Char(',') + QString::number(y);
 }
 
 void Renderer::setSceneRenderScale(double v)

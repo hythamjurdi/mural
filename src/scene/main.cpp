@@ -37,6 +37,7 @@
 namespace wallpaper::vulkan
 {
 void SetSpan(double x, double y, double w, double h, double cw, double ch);
+void SetAlign(double x, double y);
 }
 
 class Controller : public QObject
@@ -131,6 +132,7 @@ int main(int argc, char *argv[])
         {"render-scale", "Render at this fraction of the window size (0.25-1)", "scale", "1"},
         {"mouse", "Accept the mouse position and clicks on stdin (parallax, hover, clicks)"},
         {"span", "Show this part of a wallpaper spanning several screens", "x,y,w,h,canvasW,canvasH"},
+        {"align", "Where a cropped wallpaper is anchored: x,y from 0 (left/top) to 1 (right/bottom)", "x,y", "0.5,0.5"},
         {"video", "Play this video file as the wallpaper (instead of --source); --fps 0 = the video's own rate", "file"},
         {"prepare-only", "With --video: write the video scene, print its folder and exit (for tests)"},
         {"low-vram", "Video memory saving mode: layer effects at the size shown, pictures no larger than the screen needs"},
@@ -217,6 +219,11 @@ int main(int argc, char *argv[])
         if (v.size() == 6)
             wallpaper::vulkan::SetSpan(v[0].toDouble(), v[1].toDouble(), v[2].toDouble(), v[3].toDouble(),
                                        v[4].toDouble(), v[5].toDouble());
+    }
+    if (p.isSet("align") && !p.isSet("span")) {
+        const QStringList v = p.value("align").split(QLatin1Char(','));
+        if (v.size() == 2)
+            wallpaper::vulkan::SetAlign(v[0].toDouble(), v[1].toDouble());
     }
     wallpaper::WPSceneScriptHost::SetMouseEnabled(ctl.mouse);
 

@@ -28,7 +28,8 @@ class Renderer : public QObject
     Q_PROPERTY(int volume READ volume WRITE setVolume NOTIFY volumeChanged)
     Q_PROPERTY(bool autoMuteByEngine MEMBER m_engineAutoMute NOTIFY settingsChanged)
     Q_PROPERTY(double speed READ speed WRITE setSpeed NOTIFY speedChanged)
-    Q_PROPERTY(int scaling MEMBER m_scaling NOTIFY settingsChanged)          // 0 fill, 1 fit, 2 stretch
+    Q_PROPERTY(int scaling READ scaling WRITE setScaling NOTIFY settingsChanged)  // 0 fill, 1 fit, 2 stretch
+    Q_PROPERTY(int anchor READ anchor WRITE setAnchor NOTIFY settingsChanged)     // when filling: 0 centre, 1 top, 2 bottom, 3 left, 4 right
     Q_PROPERTY(QString hwdec MEMBER m_hwdec NOTIFY settingsChanged)
     Q_PROPERTY(int videoOutput MEMBER m_videoOutput NOTIFY settingsChanged)  // 0 auto, 1 opengl, 2 vulkan, 3 software
     Q_PROPERTY(int webMemoryMode MEMBER m_webMemoryMode NOTIFY settingsChanged) // 0 normal, 1 lean, 2 minimal
@@ -122,6 +123,11 @@ public:
     Q_INVOKABLE void press(double x, double y);
     Q_INVOKABLE void release(double x, double y);
     double sceneRenderScale() const { return m_sceneRenderScale; }
+    int scaling() const { return m_scaling; }
+    void setScaling(int v);
+    int anchor() const { return m_anchor; }
+    void setAnchor(int v);
+    QString alignArg() const;
     void setSceneRenderScale(double v);
     int sceneTextureLimit() const { return m_sceneTextureLimit; }
     void setSceneTextureLimit(int v);
@@ -180,6 +186,7 @@ private:
     int m_volume = 50;
     double m_speed = 1.0;
     int m_scaling = 0;
+    int m_anchor = 0;
     QString m_hwdec = QStringLiteral("auto-safe");
     int m_videoOutput = 0, m_webMemoryMode = 1;
     bool m_software = false, m_noParticles = false, m_noParallax = false, m_audioReactive = true;

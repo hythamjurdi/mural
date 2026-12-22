@@ -14,7 +14,7 @@ GridView {
     signal picked(string path)
     signal activated(string path)
     signal addToPlaylist(string path)
-    property bool allowUnsubscribe: false   // only the app (which has a Steam session) turns this on
+    property bool allowUnsubscribe: false   // the app does it itself; Plasma's settings hand it to the app
     signal unsubscribe(string workshopId, string title, string path)
 
     model: library
@@ -146,7 +146,6 @@ GridView {
                 height: visible ? implicitHeight : 0
                 onTriggered: grid.unsubscribe(cell.workshopId, cell.title, cell.path)
             }
-            MenuItem { text: "Re-enable (was disabled after crashing)"; visible: cell.broken; height: visible ? implicitHeight : 0; onTriggered: MuralConfig.clearBroken(cell.wallpaperId) }
         }
     }
 
