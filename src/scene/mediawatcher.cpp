@@ -125,6 +125,8 @@ MediaWatcher::MediaWatcher(int artSize, QObject *parent)
         return;
     // any player's property change, and players appearing or quitting
     bus.connect(QString(), kPath, kProps, QStringLiteral("PropertiesChanged"), this, SLOT(scheduleRefresh()));
+    // a jump in the song (Position changes aren't announced otherwise): re-read right away
+    bus.connect(QString(), kPath, kPlayer, QStringLiteral("Seeked"), this, SLOT(refresh()));
     bus.connect(QStringLiteral("org.freedesktop.DBus"), QStringLiteral("/org/freedesktop/DBus"),
                 QStringLiteral("org.freedesktop.DBus"), QStringLiteral("NameOwnerChanged"), this, SLOT(scheduleRefresh()));
     refresh();
@@ -183,6 +185,7 @@ void MediaWatcher::refresh()
         o[QStringLiteral("genres")] = QJsonArray::fromStringList(md.value(QStringLiteral("xesam:genre")).toStringList());
         o[QStringLiteral("duration")] = md.value(QStringLiteral("mpris:length")).toLongLong() / 1e6;
         o[QStringLiteral("position")] = chosen.value(QStringLiteral("Position")).toLongLong() / 1e6;
+        o[QStringLiteral("rate")] = chosen.contains(QStringLiteral("Rate")) ? chosen.value(QStringLiteral("Rate")).toDouble() : 1.0;
         const QString art = md.value(QStringLiteral("mpris:artUrl")).toString();
         // the picture itself, for wallpapers that show the album art
         if (art != m_artShown || (!art.isEmpty() && m_artPixels.contains(art) && m_artShown.isEmpty())) {

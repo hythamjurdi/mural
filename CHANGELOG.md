@@ -3,30 +3,34 @@
 User-facing changes, one section per public release. Technical notes on the scene and video
 renderer live in [`third_party/scene-renderer/MURAL-CHANGES.md`](third_party/scene-renderer/MURAL-CHANGES.md).
 
-## Next release
+## 0.9.18
+
+### Fixed
+- **AMD and Intel GPUs: wallpapers now play instead of showing only their still picture**
+  (Mesa 25.2 or newer). Mesa now learns which GPU to use only through "dma-buf feedback", which
+  the small compositor Mural runs inside Plasma didn't send, so wallpapers fell back to CPU
+  rendering and couldn't show their frames. Mural now ships its own version of that part with
+  the feedback added. Nothing to set up; NVIDIA is unchanged. (Wallpaper settings → Advanced →
+  Buffer sharing, Automatic.)
+- Maximized windows on a screen without a panel (they cover the whole screen) were treated as
+  fullscreen, so the wallpaper stopped. They now count as maximized, as intended.
+- **Lyrics and progress bars in web wallpapers are in step with the song.** The song position
+  was passed on in whole seconds and only once a second, so lyrics ran a second or two behind.
+  It's now exact, kept moving between readings, and updated right away when you skip within a
+  song.
+- Changing Scaling now takes effect as soon as you click Apply, instead of only after switching
+  to another wallpaper and back.
+- In scenes spanning several screens, layers that blend with what's behind them could be drawn
+  shifted, leaving a visible band.
 
 ### New
 - **Anchor for Fill scaling** (Display & audio → Anchor): choose which part stays on screen when
-  Fill crops a wallpaper: Center, Top, Bottom, Left or Right. Top keeps a clock at the top of a
-  16:9 scene visible on an ultrawide screen and crops the bottom instead. Works for scenes and
-  videos.
-- **Right-click a wallpaper to subscribe or unsubscribe.** In Browse (plus details, Steam and
-  browser links, copy ID), in the app's My wallpapers, and in the desktop's wallpaper settings,
-  which hands the unsubscribe to the Mural app to confirm.
-
-### Fixed
-- Changing Scaling (Display & audio) now takes effect as soon as you click Apply, instead of
-  only after switching to another wallpaper and back.
-- In scenes shown across several screens (or with an anchor), layers that blend with what's
-  behind them could be drawn shifted, leaving a visible band.
-- **Wallpapers stayed on their still picture on AMD and Intel GPUs** with Mesa 25.2 or newer.
-  Since that version Mesa only learns which GPU to use from "dma-buf feedback", which the
-  wallpaper compositor inside Plasma (built on Qt's) didn't offer, so wallpaper processes fell
-  back to CPU rendering. Mural now ships its own version of that part with the feedback added
-  (Settings → Advanced → "Buffer sharing", Automatic). NVIDIA is unchanged.
-- Maximized windows on a screen without a panel (they cover the whole screen) were treated as
-  fullscreen, so the wallpaper stopped and showed only its still picture. They now count as
-  maximized, as intended.
+  Fill crops a wallpaper: Center, Top, Bottom, Left or Right. Top keeps the top of a 16:9 scene
+  (a clock, say) visible on an ultrawide screen and crops the bottom instead. Works for scenes
+  and videos.
+- **Right-click a wallpaper to subscribe or unsubscribe** in Browse (along with details, Steam
+  and browser links and copy ID), in the app's My wallpapers, and in the desktop's wallpaper
+  settings, which hands the unsubscribe to the Mural app to confirm.
 
 ## 0.9.17
 

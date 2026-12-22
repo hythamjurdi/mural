@@ -376,7 +376,7 @@ Known gaps:
   drawer whenever its content changed size (e.g. the "Steam isn't running" row after Subscribe),
   leaving it blurred and doubled.
 
-## Unreleased
+## 0.9.18
 
 - Crop anchor: SetAlign(x, y) (mural-scene --align x,y). With ASPECTCROP and a non-centred anchor,
   UpdateCameraFillMode treats the whole scene as a canvas covering the screen and shows the
@@ -385,3 +385,6 @@ Known gaps:
   span or anchor; before, they kept the full view and their layers were drawn shifted.
 - Renderer: Scaling and Anchor have setters that restart a running scene/video/mpv renderer
   (they are fixed at start); mpv gets --video-align-x/y for the anchor.
+- (mural-web) Media timeline: position sent with millisecond precision (was floored to whole
+  seconds), extrapolated every 250 ms while playing from the last MPRIS reading (Position isn't
+  announced; it was read once a second) using Rate; MediaWatcher re-reads on Seeked.

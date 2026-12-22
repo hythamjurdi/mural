@@ -26,6 +26,7 @@
 #include <QSocketNotifier>
 #include <QStandardPaths>
 #include <QTimer>
+#include <QElapsedTimer>
 #include <QUrl>
 #include <QtWebEngineQuick>
 #include <QMimeDatabase>
@@ -377,6 +378,8 @@ public:
     {
         if (m_media)
             return;
+        m_timelineTimer.setInterval(250);
+        connect(&m_timelineTimer, &QTimer::timeout, this, &Controller::sendTimeline);
         m_media = new MediaWatcher(256, this);
         connect(m_media, &MediaWatcher::mediaChanged, this, &Controller::onMedia);
         connect(m_media, &MediaWatcher::artChanged, this, &Controller::onArt);
@@ -414,6 +417,10 @@ Q_SIGNALS:
 private:
     AudioSpectrum m_audio;
     MediaWatcher *m_media = nullptr;
+    double m_pos = 0, m_duration = 0, m_rate = 1.0;
+    bool m_posPlaying = false;
+    QElapsedTimer m_posClock;
+    QTimer m_timelineTimer;
     QHash<QString, QString> m_mediaSent;
     QJsonObject m_colors;
     bool m_thumbQueued = false;
@@ -466,9 +473,19 @@ private:
             {QStringLiteral("contentType"), any ? QStringLiteral("music") : QString()}});
         sendMedia(QStringLiteral("Playback"), QJsonObject{
             {QStringLiteral("state"), state == QLatin1String("playing") ? 1 : state == QLatin1String("paused") ? 2 : 0}});
-        sendMedia(QStringLiteral("Timeline"), QJsonObject{
-            {QStringLiteral("position"), std::floor(o.value(QStringLiteral("position")).toDouble())},
-            {QStringLiteral("duration"), std::floor(o.value(QStringLiteral("duration")).toDouble())}});
+        // Timeline: exact (not whole seconds) and, while playing, moved forward 4 times a second
+        // from the last reading (players don't announce position changes, and the reading is
+        // only taken once a second), so lyrics pages stay in step with the song
+        m_pos = o.value(QStringLiteral("position")).toDouble();
+        m_duration = o.value(QStringLiteral("duration")).toDouble();
+        m_rate = o.value(QStringLiteral("rate")).toDouble(1.0);
+        m_posClock.start();
+        m_posPlaying = state == QLatin1String("playing");
+        sendTimeline();
+        if (m_posPlaying && !m_timelineTimer.isActive())
+            m_timelineTimer.start();
+        else if (!m_posPlaying)
+            m_timelineTimer.stop();
         const QJsonObject colors = o.value(QStringLiteral("thumbnail")).toObject();
         if (!colors.isEmpty() && colors != m_colors) {
             m_colors = colors;
@@ -476,6 +493,18 @@ private:
         }
         if (!any && m_thumb.size() > 22) // nothing plays: no cover
             onArt(QImage());
+    }
+
+    void sendTimeline()
+    {
+        double pos = m_pos;
+        if (m_posPlaying && m_posClock.isValid())
+            pos += m_posClock.elapsed() / 1000.0 * (m_rate > 0 ? m_rate : 1.0);
+        if (m_duration > 0)
+            pos = std::min(pos, m_duration);
+        sendMedia(QStringLiteral("Timeline"), QJsonObject{
+            {QStringLiteral("position"), std::round(pos * 1000) / 1000},
+            {QStringLiteral("duration"), std::round(m_duration * 1000) / 1000}});
     }
 
     void onArt(const QImage &art)
