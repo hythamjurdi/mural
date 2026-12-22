@@ -7,6 +7,7 @@
 #include <QSet>
 #include <QWaylandCompositor>
 
+#include <dlfcn.h>
 #include <unistd.h>
 #include <wayland-server.h>
 #include "wayland-drm-server-protocol.h"
@@ -15,6 +16,7 @@ namespace {
 
 struct DrmState {
     QByteArray node;
+    bool prime = false;   // Mesa wants the PRIME capability; buffers still come through linux-dmabuf
 };
 DrmState g_state;
 QSet<QWaylandCompositor *> g_installed;
@@ -64,8 +66,27 @@ void bindDrm(wl_client *client, void *, uint32_t version, uint32_t id)
     wl_drm_send_format(res, WL_DRM_FORMAT_XRGB8888);
     wl_drm_send_format(res, WL_DRM_FORMAT_ABGR8888);
     wl_drm_send_format(res, WL_DRM_FORMAT_XBGR8888);
+    // NVIDIA: no PRIME over wl_drm, clients must use linux-dmabuf. Mesa refuses a render node
+    // without the PRIME capability, but creates its buffers through linux-dmabuf whenever the
+    // compositor offers it (Mural's does), so the wl_drm PRIME request is never used.
     if (wl_resource_get_version(res) >= 2)
-        wl_drm_send_capabilities(res, 0); // no PRIME over wl_drm: clients must use linux-dmabuf
+        wl_drm_send_capabilities(res, g_state.prime ? WL_DRM_CAPABILITY_PRIME : 0);
+}
+
+// Qt's own EGL integration gives clients wl_drm only through EGL_WL_bind_wayland_display, which
+// newer Mesa no longer has (Plasma logs "Could not find eglQueryWaylandBufferWL"). Without wl_drm
+// (and without linux-dmabuf feedback, which Qt's compositor doesn't send) Mesa clients can't find
+// the GPU and fall back to software rendering, where scenes can't show their frames.
+bool eglHasWaylandBinding()
+{
+    void *lib = dlopen("libEGL.so.1", RTLD_NOW | RTLD_NOLOAD);
+    if (!lib)
+        lib = dlopen("libEGL.so.1", RTLD_NOW);
+    if (!lib)
+        return false;
+    using GetProc = void *(*)(const char *);
+    auto getProc = reinterpret_cast<GetProc>(dlsym(lib, "eglGetProcAddress"));
+    return getProc && getProc("eglBindWaylandDisplayWL") && getProc("eglQueryWaylandBufferWL");
 }
 
 QString readLink(const QString &path)
@@ -119,11 +140,14 @@ bool install(QWaylandCompositor *compositor)
         g_lastResult = QStringLiteral("no DRM render node found");
         return false;
     }
-    // Mesa drivers usually get wl_drm from Qt's own EGL integration already; NVIDIA never does.
-    if (mode != QLatin1String("always") && !gpu.driver.startsWith(QLatin1String("nvidia"))) {
-        g_lastResult = QStringLiteral("not needed for %1").arg(gpu.driver);
+    // NVIDIA never gets wl_drm from Qt's EGL integration; Mesa only did while it still had
+    // EGL_WL_bind_wayland_display (removed in newer Mesa)
+    const bool nvidia = gpu.driver.startsWith(QLatin1String("nvidia"));
+    if (mode != QLatin1String("always") && !nvidia && eglHasWaylandBinding()) {
+        g_lastResult = QStringLiteral("not needed for %1 (EGL provides it)").arg(gpu.driver);
         return false;
     }
+    g_state.prime = !nvidia;
     wl_display *display = compositor->display();
     if (!display) {
         g_lastResult = QStringLiteral("compositor not created yet");

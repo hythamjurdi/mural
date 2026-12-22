@@ -109,10 +109,19 @@ Item {
             const geo = visibleTasks.data(idx, TaskManager.AbstractTasksModel.Geometry)
             const scr = visibleTasks.data(idx, TaskManager.AbstractTasksModel.ScreenGeometry)
             const here = sameScreen(scr, screenRect)
-            const isFs = visibleTasks.data(idx, TaskManager.AbstractTasksModel.IsFullScreen) || (borderless && covers(geo, scr))
+            const maximized = visibleTasks.data(idx, TaskManager.AbstractTasksModel.IsMaximized)
+            // a maximized window covers the whole screen too when that screen has no panel; it is
+            // still just maximized (handled below), not borderless "fake" fullscreen
+            const realFs = visibleTasks.data(idx, TaskManager.AbstractTasksModel.IsFullScreen)
+            const isFs = realFs || (borderless && !maximized && covers(geo, scr))
             if (isFs && (!onlyActive || active)) {
-                if (here) { fsHere = true; fsName = appName || appId } else fsElse = true
-            } else if (visibleTasks.data(idx, TaskManager.AbstractTasksModel.IsMaximized)) {
+                if (here) {
+                    fsHere = true
+                    // say which check matched, so a wrong match can be told apart in muralctl diag
+                    fsName = (appName || appId) + (realFs ? "" : " (borderless window covering the screen, "
+                        + Math.round(geo.width) + "x" + Math.round(geo.height) + " at " + Math.round(geo.x) + "," + Math.round(geo.y) + ")")
+                } else fsElse = true
+            } else if (maximized) {
                 if (here) maxHere = true; else maxElse = true
             }
         }

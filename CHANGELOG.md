@@ -3,6 +3,17 @@
 User-facing changes, one section per public release. Technical notes on the scene and video
 renderer live in [`third_party/scene-renderer/MURAL-CHANGES.md`](third_party/scene-renderer/MURAL-CHANGES.md).
 
+## Next release
+
+### Fixed
+- **Scene wallpapers stayed on their still picture on AMD and Intel GPUs** with current Mesa.
+  Mesa no longer tells wallpaper processes which GPU to use by itself, so they fell back to
+  software rendering. Mural now announces the GPU on these systems too (Settings → Advanced →
+  "Announce the GPU to wallpapers", Automatic).
+- Maximized windows on a screen without a panel (they cover the whole screen) were treated as
+  fullscreen, so the wallpaper stopped and showed only its still picture. They now count as
+  maximized, as intended.
+
 ## 0.9.17
 
 ### New

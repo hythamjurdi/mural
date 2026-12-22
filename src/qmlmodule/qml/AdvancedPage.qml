@@ -33,11 +33,11 @@ ColumnLayout {
     }
     FormRow {
         label: "Announce the GPU to wallpapers"
-        help: "Lets NVIDIA (and Mesa) graphics libraries in the wallpaper processes find your GPU. Without it NVIDIA systems fall back to CPU rendering. Takes effect after restarting Plasma."
+        help: "Lets the graphics libraries in the wallpaper processes find your GPU. Without it they fall back to CPU rendering and scenes stay on their still picture. Automatic turns it on for NVIDIA, and for AMD/Intel when Mesa no longer provides it itself. Takes effect after restarting Plasma."
         ComboBox {
             implicitContentWidthPolicy: ComboBox.WidestTextWhenCompleted
             readonly property var values: ["auto", "always", "never"]
-            model: ["Automatic (NVIDIA only, recommended)", "Always", "Never"]
+            model: ["Automatic (recommended)", "Always", "Never"]
             currentIndex: Math.max(0, values.indexOf(MuralConfig.advertiseDrm))
             onActivated: (i) => MuralConfig.advertiseDrm = values[i]
         }
