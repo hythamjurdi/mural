@@ -6,10 +6,11 @@ renderer live in [`third_party/scene-renderer/MURAL-CHANGES.md`](third_party/sce
 ## Next release
 
 ### Fixed
-- **Scene wallpapers stayed on their still picture on AMD and Intel GPUs** with current Mesa.
-  Mesa no longer tells wallpaper processes which GPU to use by itself, so they fell back to
-  software rendering. Mural now announces the GPU on these systems too (Settings → Advanced →
-  "Announce the GPU to wallpapers", Automatic).
+- **Wallpapers stayed on their still picture on AMD and Intel GPUs** with Mesa 25.2 or newer.
+  Since that version Mesa only learns which GPU to use from "dma-buf feedback", which the
+  wallpaper compositor inside Plasma (built on Qt's) didn't offer, so wallpaper processes fell
+  back to CPU rendering. Mural now ships its own version of that part with the feedback added
+  (Settings → Advanced → "Buffer sharing", Automatic). NVIDIA is unchanged.
 - Maximized windows on a screen without a panel (they cover the whole screen) were treated as
   fullscreen, so the wallpaper stopped and showed only its still picture. They now count as
   maximized, as intended.

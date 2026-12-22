@@ -39,11 +39,13 @@ An AUR package (`mural-git`, updated with `yay -Syu --devel`) is coming.
 ```bash
 # Fedora
 sudo dnf install git cmake ninja-build gcc-c++ python3 'cmake(Qt6Quick)' 'cmake(Qt6WaylandCompositor)' \
+  qt6-qtbase-private-devel qt6-qtwayland-devel qt6-qtdeclarative-devel 'pkgconfig(libdrm)' 'pkgconfig(egl)' \
   'cmake(Qt6WebEngineQuick)' 'cmake(Qt6OpenGL)' 'cmake(Eigen3)' 'pkgconfig(mpv)' wayland-devel \
   'pkgconfig(libavformat)' 'pkgconfig(libswscale)' 'pkgconfig(vulkan)' 'pkgconfig(liblz4)' \
   'pkgconfig(freetype2)' 'pkgconfig(gl)' 'pkgconfig(libpulse)'
 # Debian 13
 sudo apt install git cmake ninja-build pkgconf python3 qt6-base-dev qt6-declarative-dev qt6-wayland-dev \
+  qt6-base-private-dev qt6-declarative-private-dev qt6-wayland-private-dev libdrm-dev libegl-dev \
   qt6-webengine-dev libqt6opengl6-dev libmpv-dev libwayland-dev libwayland-bin libavformat-dev \
   libavcodec-dev libswscale-dev libvulkan-dev libeigen3-dev liblz4-dev libfreetype-dev libgl-dev libpulse-dev
 

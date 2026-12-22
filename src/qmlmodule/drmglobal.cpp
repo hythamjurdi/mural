@@ -98,6 +98,10 @@ QString readLink(const QString &path)
 
 namespace DrmGlobal {
 
+static QString g_activeIntegration;
+void setActiveIntegration(const QString &integration) { g_activeIntegration = integration; }
+QString activeIntegration() { return g_activeIntegration; }
+
 Gpu detect()
 {
     Gpu best;

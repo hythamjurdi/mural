@@ -68,7 +68,7 @@ public:
     MURAL_SETTING(bool, safeMode, setSafeMode, "Render/SafeMode", false)
     MURAL_SETTING(bool, lockdown, setLockdown, "Render/Lockdown", true)
     MURAL_SETTING(QString, bufferIntegration, setBufferIntegration, "Render/BufferIntegration",
-                  QStringLiteral("linux-dmabuf-unstable-v1;wayland-egl"))
+                  QStringLiteral("auto"))
     MURAL_SETTING(QStringList, favorites, setFavorites, "Library/Favorites", QStringList())
     MURAL_SETTING(QStringList, brokenWallpapers, setBrokenWallpapers, "Render/Broken", QStringList())
     MURAL_SETTING(int, workshopPageSize, setWorkshopPageSize, "Workshop/PageSize", 30)

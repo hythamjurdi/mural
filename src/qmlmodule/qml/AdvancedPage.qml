@@ -25,8 +25,8 @@ ColumnLayout {
         help: "How wallpaper processes hand frames to Plasma. Takes effect after restarting Plasma (or logging out and in)."
         ComboBox {
             implicitContentWidthPolicy: ComboBox.WidestTextWhenCompleted
-            readonly property var values: ["linux-dmabuf-unstable-v1;wayland-egl", "linux-dmabuf-unstable-v1", "wayland-egl"]
-            model: ["dmabuf, then EGL (recommended)", "dmabuf only", "EGL only"]
+            readonly property var values: ["auto", "mural-linux-dmabuf;wayland-egl", "linux-dmabuf-unstable-v1;wayland-egl", "linux-dmabuf-unstable-v1", "wayland-egl"]
+            model: ["Automatic (recommended)", "Mural's dmabuf with GPU feedback", "Qt's dmabuf, then EGL", "Qt's dmabuf only", "EGL only"]
             currentIndex: Math.max(0, values.indexOf(MuralConfig.bufferIntegration))
             onActivated: (i) => MuralConfig.bufferIntegration = values[i]
         }

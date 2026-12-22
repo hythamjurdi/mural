@@ -17,6 +17,7 @@
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QJsonDocument>
+#include <QLibraryInfo>
 #include <QJsonObject>
 #include <QLocale>
 #include <QProcess>
@@ -110,11 +111,27 @@ void Mural::prepareCompositor()
 {
     // Read by QWaylandCompositor::create(); set it just for that moment.
     if (qEnvironmentVariableIsEmpty("QT_WAYLAND_HARDWARE_INTEGRATION")) {
-        const QString integ = MuralConfig::instance()->bufferIntegration();
-        if (!integ.isEmpty()) {
-            qputenv("QT_WAYLAND_HARDWARE_INTEGRATION", integ.toUtf8());
-            m_envSetByUs = true;
+        QString integ = MuralConfig::instance()->bufferIntegration();
+        // Automatic: Mural's own dmabuf plugin (linux-dmabuf version 4, which tells wallpaper
+        // processes which GPU to use) everywhere but NVIDIA. Mesa 25.2+ finds the GPU only that
+        // way; Qt's plugin is version 3, so on AMD/Intel wallpapers fell back to CPU rendering.
+        // NVIDIA keeps Qt's plugin plus Mural's wl_drm announcement, which it has always used.
+        if (integ.isEmpty() || integ == QLatin1String("auto") || integ == QLatin1String("linux-dmabuf-unstable-v1;wayland-egl")) {
+            const DrmGlobal::Gpu gpu = DrmGlobal::detect();
+            const bool ownPlugin = QFileInfo::exists(QLibraryInfo::path(QLibraryInfo::PluginsPath)
+                                                     + QStringLiteral("/wayland-graphics-integration-server/mural-linux-dmabuf.so"));
+            if (ownPlugin && !gpu.driver.startsWith(QLatin1String("nvidia")))
+                integ = QStringLiteral("mural-linux-dmabuf;wayland-egl");
+            else
+                integ = QStringLiteral("linux-dmabuf-unstable-v1;wayland-egl");
+            if (!gpu.renderNode.isEmpty() && qEnvironmentVariableIsEmpty("MURAL_DMABUF_DEVICE")) {
+                qputenv("MURAL_DMABUF_DEVICE", gpu.renderNode.toUtf8()); // fallback for the plugin
+                m_deviceSetByUs = true;
+            }
         }
+        qputenv("QT_WAYLAND_HARDWARE_INTEGRATION", integ.toUtf8());
+        DrmGlobal::setActiveIntegration(integ);
+        m_envSetByUs = true;
     }
     // NVIDIA's EGL has no eglBindWaylandDisplayWL; without this Qt gives up on dmabuf entirely.
     if (qEnvironmentVariableIsEmpty("QT_WAYLAND_IGNORE_BIND_DISPLAY")) {
@@ -144,6 +161,10 @@ void Mural::finishCompositor()
     if (m_ignoreBindSetByUs) {
         qunsetenv("QT_WAYLAND_IGNORE_BIND_DISPLAY");
         m_ignoreBindSetByUs = false;
+    }
+    if (m_deviceSetByUs) {
+        qunsetenv("MURAL_DMABUF_DEVICE");
+        m_deviceSetByUs = false;
     }
 }
 

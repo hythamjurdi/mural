@@ -36,6 +36,11 @@ BuildRequires:  pkgconfig(liblz4)
 BuildRequires:  pkgconfig(freetype2)
 BuildRequires:  pkgconfig(gl)
 BuildRequires:  pkgconfig(libpulse)
+BuildRequires:  qt6-qtbase-private-devel
+BuildRequires:  qt6-qtwayland-devel
+BuildRequires:  qt6-qtdeclarative-devel
+BuildRequires:  pkgconfig(libdrm)
+BuildRequires:  pkgconfig(egl)
 
 Requires:       plasma-workspace >= 6.0
 Requires:       qt6-qtwayland
@@ -70,6 +75,7 @@ mesa-va-drivers-freeworld on AMD/Intel) to play those videos.
 %{_bindir}/mural-rescue
 %{_libdir}/mural/
 %{_libdir}/qt6/qml/io/github/hythamjurdi/mural/
+%{_libdir}/qt6/plugins/wayland-graphics-integration-server/mural-linux-dmabuf.so
 %{_datadir}/plasma/wallpapers/io.github.hythamjurdi.mural/
 %{_datadir}/applications/io.github.hythamjurdi.mural.desktop
 %{_datadir}/icons/hicolor/scalable/apps/io.github.hythamjurdi.mural.svg

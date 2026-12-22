@@ -104,7 +104,9 @@ QString MuralService::Diagnostics()
     root["screens"] = arr;
     root["gpu"] = QJsonObject::fromVariantMap(DrmGlobal::info());
     root["host"] = QJsonObject::fromVariantMap(MemoryProbe::toMap(MemoryProbe::measureSelf()));
-    root["bufferIntegration"] = MuralConfig::instance()->bufferIntegration();
+    const QString activeInteg = DrmGlobal::activeIntegration();
+    root["bufferIntegration"] = activeInteg.isEmpty() ? MuralConfig::instance()->bufferIntegration()
+                                                       : activeInteg + QStringLiteral(" (setting: ") + MuralConfig::instance()->bufferIntegration() + QLatin1Char(')');
     root["safeMode"] = MuralConfig::instance()->safeMode();
     root["broken"] = QJsonArray::fromStringList(MuralConfig::instance()->brokenWallpapers());
     root["version"] = QStringLiteral(MURAL_VERSION);

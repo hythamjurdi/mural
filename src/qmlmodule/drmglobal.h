@@ -17,6 +17,10 @@ struct Gpu {
     bool bootVga = false;
 };
 
+// buffer integration the compositor was created with (for muralctl diag)
+void setActiveIntegration(const QString &integration);
+QString activeIntegration();
+
 Gpu detect();                                    // the GPU driving the desktop (override in mural.conf)
 bool install(QWaylandCompositor *compositor);    // adds the wl_drm global (once per compositor)
 QVariantMap info();                              // for diagnostics / the Advanced page

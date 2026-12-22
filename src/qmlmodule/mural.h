@@ -73,5 +73,6 @@ private:
     QFileSystemWatcher m_watcher;
     bool m_envSetByUs = false;
     bool m_ignoreBindSetByUs = false;
+    bool m_deviceSetByUs = false;
     QString m_lastIntegration;
 };

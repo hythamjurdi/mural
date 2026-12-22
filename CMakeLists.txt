@@ -24,6 +24,7 @@ set(MURAL_PLUGIN_ID "io.github.hythamjurdi.mural")
 add_compile_definitions(MURAL_VERSION="${PROJECT_VERSION}")
 
 add_subdirectory(src/qmlmodule)
+add_subdirectory(src/dmabufplugin)
 add_subdirectory(src/mpvmodule)
 if(TARGET Qt6::WebEngineQuick)
     add_subdirectory(src/web)
