@@ -477,7 +477,11 @@ bool Renderer::buildCommand(QString &program, QStringList &args, QProcessEnviron
     env.remove(QStringLiteral("WAYLAND_SOCKET"));
     env.remove(QStringLiteral("QT_WAYLAND_SHELL_INTEGRATION"));
     env.remove(QStringLiteral("QT_WAYLAND_HARDWARE_INTEGRATION"));
-    env.remove(QStringLiteral("QT_WAYLAND_CLIENT_BUFFER_INTEGRATION"));
+    // Qt clients ask the compositor which client-side buffer plugin to load. Mural's own dmabuf
+    // plugin ("mural-linux-dmabuf") has no client-side counterpart; Qt only maps its own
+    // "linux-dmabuf-unstable-v1" to wayland-egl, so without this the renderers found no plugin
+    // and crashed. wayland-egl is what they always used.
+    env.insert(QStringLiteral("QT_WAYLAND_CLIENT_BUFFER_INTEGRATION"), QStringLiteral("wayland-egl"));
     env.insert(QStringLiteral("WAYLAND_DISPLAY"), m_socket);
     if (!m_audioDevice.isEmpty())
         env.insert(QStringLiteral("MURAL_AUDIO_DEVICE"), m_audioDevice);
