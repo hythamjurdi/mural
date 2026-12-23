@@ -88,6 +88,28 @@ Item {
         }
     }
 
+    // The wallpaper's folder can be missing when Plasma starts: a second drive or Steam library
+    // that is mounted a moment after login (KDE's automounter, udisks). Keep looking for it
+    // instead of staying black until the wallpaper is applied again: every 2 s for the first
+    // two minutes, then every 30 s.
+    Timer {
+        id: projectRetry
+        property int tries: 0
+        running: !!view._currentPath && !view._project.valid
+        interval: tries < 60 ? 2000 : 30000
+        repeat: true
+        onRunningChanged: if (!running) tries = 0
+        onTriggered: {
+            tries++
+            const p = Mural.readProject(view._currentPath)
+            if (p && p.valid) {
+                view._project = p
+                view._loadUserProps()
+                view._updateAccent()
+            }
+        }
+    }
+
     // Time-of-day schedule: JSON [{ "time": "07:00", "path": "..." }, ...]
     function _scheduledPath() {
         let entries = []

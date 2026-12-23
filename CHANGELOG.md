@@ -3,6 +3,14 @@
 User-facing changes, one section per public release. Technical notes on the scene and video
 renderer live in [`third_party/scene-renderer/MURAL-CHANGES.md`](third_party/scene-renderer/MURAL-CHANGES.md).
 
+## Next release
+
+### Fixed
+- **Black desktop after booting when wallpapers live on a second drive.** If the drive (or a Steam
+  library on it) was mounted a moment after Plasma started, Mural found no wallpaper and stayed
+  black until it was applied again. It now keeps checking and starts the wallpaper as soon as the
+  drive is there.
+
 ## 0.9.18
 
 ### Fixed
